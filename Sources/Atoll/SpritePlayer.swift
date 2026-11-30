@@ -399,6 +399,54 @@ struct StatusBubbleView: View {
     }
 }
 
+/// 7×7 pixel state badge for the collapsed island, where a 16pt character has no room for text.
+/// Shape carries the state (working / done are both pale green); the dark backing keeps it legible
+/// over the island. Follows the sprite: an acknowledged Done reads as Idle, and needs-you keeps its bubble.
+struct StateBadgeView: View {
+    let agent: Agent
+    var scale: Int = 1
+
+    /// 5×5 glyphs, "#" = lit pixel.
+    private static let glyphs: [String: [String]] = [
+        "starting": ["..#..", "..#..", "#####", "..#..", "..#.."],
+        "working": [".....", ".....", "#.#.#", ".....", "....."],
+        "done": [".....", "....#", "...#.", "#.#..", ".#..."],
+        "idle": ["#####", "...#.", "..#..", ".#...", "#####"],
+        "error": ["..#..", "..#..", "..#..", ".....", "..#.."],
+        "exited": [".....", ".....", "#####", ".....", "....."],
+        "unknown": [".###.", "...#.", "..#..", ".....", "..#.."],
+    ]
+
+    static func tag(for agent: Agent) -> String? {
+        let tag = SpriteLibrary.tagName(for: agent)
+        return glyphs[tag] == nil ? nil : tag
+    }
+
+    var body: some View {
+        if let tag = Self.tag(for: agent), let glyph = Self.glyphs[tag] {
+            let px = CGFloat(scale)
+            let color = (tag == "idle" ? AgentState.idle : agent.state).color
+            Canvas { context, _ in
+                // Backing: 7×7 with the corners knocked off.
+                var backing = Path()
+                backing.addRect(CGRect(x: px, y: 0, width: 5 * px, height: 7 * px))
+                backing.addRect(CGRect(x: 0, y: px, width: 7 * px, height: 5 * px))
+                context.fill(backing, with: .color(Color(red: 0.10, green: 0.08, blue: 0.13)))
+                var lit = Path()
+                for (row, line) in glyph.enumerated() {
+                    for (col, char) in line.enumerated() where char == "#" {
+                        lit.addRect(CGRect(x: CGFloat(col + 1) * px, y: CGFloat(row + 1) * px, width: px, height: px))
+                    }
+                }
+                context.fill(lit, with: .color(color))
+            }
+            .frame(width: 7 * px, height: 7 * px)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 extension EnvironmentValues {
     /// The island's `IslandModel.animating`: false while animations are off or nobody can see the island.
     @Entry var islandAnimating = true
