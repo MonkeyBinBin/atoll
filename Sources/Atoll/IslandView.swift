@@ -248,6 +248,11 @@ struct CharacterButton: View {
     var body: some View {
         AgentSprite(agent: agent, store: model.store, settleAfter: model.isExpanded ? nil : 4)
         .frame(width: 16, height: 16)
+        .overlay(alignment: .bottomTrailing) {
+            // Overlay keeps the 16pt slot, so anchors and island widths are unchanged.
+            StateBadgeView(agent: agent)
+                .offset(x: 3, y: 1)
+        }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
             frame = $0
