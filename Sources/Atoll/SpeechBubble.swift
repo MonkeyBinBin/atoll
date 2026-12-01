@@ -279,7 +279,7 @@ private struct SpeechBubbleBody: View {
     var body: some View {
         let shape = BubbleShape(tailX: tailX, tailHeight: SpeechBubbleView.tailHeight, radius: SpeechBubbleView.radius)
         VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 5) {
+            HStack(spacing: 6) {
                 Image(systemName: symbol)
                 Text(title)
                     .lineLimit(1)
@@ -292,15 +292,15 @@ private struct SpeechBubbleBody: View {
             if let message {
                 // The bubble sizes to its content, so a long line is cut here rather than by layout.
                 Text(OutputFilter.cut(message, limit: 60))
-                    .font(.system(size: 11))
+                    .font(.system(size: 13))
                     .foregroundStyle(.primary.opacity(0.85))
                     .lineLimit(1)
             }
         }
-        .font(.system(size: 11, weight: .semibold))
+        .font(.system(size: 13, weight: .semibold))
         .foregroundStyle(color)
-        .padding(.horizontal, 9)
-        .padding(.vertical, 5)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
         .padding(.top, SpeechBubbleView.tailHeight)
         .fixedSize()
         .background(shape.fill(Color(white: 0.1)))
