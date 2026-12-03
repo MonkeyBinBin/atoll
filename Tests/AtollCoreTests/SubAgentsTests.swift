@@ -20,10 +20,11 @@ struct SubAgentsTests {
         #expect(SubAgents.roots(list) == ["c": "p", "g": "p"])
     }
 
-    @Test("a parent cycle doesn't loop")
+    @Test("a parent cycle doesn't loop, and everyone on or under it stays top-level")
     func cycle() {
-        let roots = SubAgents.roots([agent("a", parent: "b"), agent("b", parent: "a")])
-        #expect(roots.count == 2)
+        let list = [agent("a", parent: "b"), agent("b", parent: "a"), agent("c", parent: "a")]
+        #expect(SubAgents.roots(list).isEmpty)
+        #expect(SubAgents.fold(list).shown.map(\.address) == ["a", "b", "c"])
     }
 
     @Test("families stay together at their first member's position, root first")

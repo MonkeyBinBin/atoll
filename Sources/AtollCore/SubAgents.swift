@@ -4,19 +4,24 @@ import Foundation
 /// it in the list, folded into it on the collapsed island.
 public enum SubAgents {
     /// Each nested agent's family root: its top-most ancestor among `agents`, walking only through shown
-    /// agents in the same space. An agent whose parent isn't shown (or sits in another space) is top-level
-    /// and not in the map.
+    /// agents in the same space. An agent whose parent isn't shown (or sits in another space), or whose
+    /// ancestry loops back on itself, is top-level and not in the map.
     public static func roots(_ agents: [Agent]) -> [String: String] {
         let byAddress = Dictionary(agents.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
         var result: [String: String] = [:]
         for agent in agents {
             var current = agent
             var seen: Set<String> = [agent.address]
+            var looped = false
             while let parentAddress = current.parent, let parent = byAddress[parentAddress],
-                  parent.spaceID == current.spaceID, seen.insert(parentAddress).inserted {
+                  parent.spaceID == current.spaceID {
+                guard seen.insert(parentAddress).inserted else {
+                    looped = true
+                    break
+                }
                 current = parent
             }
-            if current.address != agent.address { result[agent.address] = current.address }
+            if !looped, current.address != agent.address { result[agent.address] = current.address }
         }
         return result
     }
