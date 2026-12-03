@@ -401,7 +401,8 @@ struct StatusBubbleView: View {
 
 /// 7×7 pixel state badge for the collapsed island, where a 16pt character has no room for text.
 /// Shape carries the state (working / done are both pale green); the dark backing keeps it legible
-/// over the island. Follows the sprite: an acknowledged Done reads as Idle, and needs-you keeps its bubble.
+/// over the island. Follows the sprite, except an acknowledged Done keeps the check in Idle's color so it
+/// stays distinct from Idle; needs-you keeps its bubble.
 struct StateBadgeView: View {
     let agent: Agent
     var scale: Int = 1
@@ -418,14 +419,15 @@ struct StateBadgeView: View {
     ]
 
     static func tag(for agent: Agent) -> String? {
+        if agent.interruptFeedback == nil, agent.state == .done, agent.acknowledged { return "read" }
         let tag = SpriteLibrary.tagName(for: agent)
         return glyphs[tag] == nil ? nil : tag
     }
 
     var body: some View {
-        if let tag = Self.tag(for: agent), let glyph = Self.glyphs[tag] {
+        if let tag = Self.tag(for: agent), let glyph = Self.glyphs[tag == "read" ? "done" : tag] {
             let px = CGFloat(scale)
-            let color = (tag == "idle" ? AgentState.idle : agent.state).color
+            let color = (tag == "idle" || tag == "read" ? AgentState.idle : agent.state).color
             Canvas { context, _ in
                 // Backing: 7×7 with the corners knocked off.
                 var backing = Path()
