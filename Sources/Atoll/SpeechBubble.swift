@@ -142,7 +142,9 @@ final class SpeechBubbleController {
             // the user is already looking.
             if stale || hover?.address == shown.address { advance() }
         }
-        guard hover == nil, let shown = current, let island, let anchor = anchors[shown.address],
+        // A sub-agent folded into its family's character points at that character.
+        guard hover == nil, let shown = current, let island,
+              let anchor = anchors[shown.address] ?? SubAgents.roots(agents)[shown.address].flatMap({ anchors[$0] }),
               // Scrolled out of the right wing: no character to point at.
               anchor.midX > 0, anchor.midX < island.frame.width else {
             hide()

@@ -22,6 +22,7 @@ struct AgentListView: View {
             } else {
                 let ordered = model.listAgents
                 let sections = SpaceGrouping.sections(model.store.agents)
+                let nested = SubAgents.roots(model.store.agents)
                 ScrollViewReader { proxy in
                     ScrollView {
                         TimelineView(.periodic(from: .now, by: 1)) { context in
@@ -30,12 +31,13 @@ struct AgentListView: View {
                                     ForEach(sections) { section in
                                         SpaceHeader(section: section, filtered: model.spaceFilter == section.filter)
                                         ForEach(section.agents) { agent in
-                                            card(agent, index: ordered.firstIndex { $0.address == agent.address } ?? 0, now: context.date)
+                                            card(agent, index: ordered.firstIndex { $0.address == agent.address } ?? 0, now: context.date,
+                                                 nested: nested[agent.address] != nil)
                                         }
                                     }
                                 } else {
                                     ForEach(Array(ordered.enumerated()), id: \.element.id) { index, agent in
-                                        card(agent, index: index, now: context.date)
+                                        card(agent, index: index, now: context.date, nested: nested[agent.address] != nil)
                                     }
                                 }
                             }
@@ -81,16 +83,24 @@ struct AgentListView: View {
         .onAppear { model.validate() }
     }
 
-    private func card(_ agent: Agent, index: Int, now: Date) -> some View {
-        AgentCard(
-            agent: agent,
-            store: model.store,
-            index: index,
-            selected: index == model.selection,
-            now: now,
-            animate: model.animating,
-            onLaunchWorktree: { model.openLaunchInWorktree(for: agent) }
-        )
+    /// A sub-agent (`nested`) gets one line under the agent that started them; everyone else a full card.
+    @ViewBuilder
+    private func card(_ agent: Agent, index: Int, now: Date, nested: Bool) -> some View {
+        Group {
+            if nested {
+                SubAgentRow(agent: agent, store: model.store, index: index, selected: index == model.selection, now: now)
+            } else {
+                AgentCard(
+                    agent: agent,
+                    store: model.store,
+                    index: index,
+                    selected: index == model.selection,
+                    now: now,
+                    animate: model.animating,
+                    onLaunchWorktree: { model.openLaunchInWorktree(for: agent) }
+                )
+            }
+        }
         .id(agent.id)
         .onTapGesture { model.openPanel(agent.address) }
     }
@@ -163,6 +173,85 @@ struct SpaceHeader: View {
         .padding(.top, 4)
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// A sub-agent in the list, one line under its family's card: character, name, state, what it said last.
+/// Answering it (permission, question) happens in its panel.
+struct SubAgentRow: View {
+    let agent: Agent
+    let store: AgentStore
+    let index: Int
+    let selected: Bool
+    let now: Date
+
+    /// Room for the family card's character and spacing, so the row starts under its text.
+    static let indent: CGFloat = 42
+
+    var body: some View {
+        let needsYou = agent.state.isNeedsYou
+        let duration = Format.duration(since: agent.stateSince, now: now)
+        HStack(spacing: 6) {
+            Text("↳")
+                .foregroundStyle(.tertiary)
+            AgentSprite(agent: agent, store: store)
+                .frame(width: 16, height: 16)
+                .overlay(alignment: .bottomTrailing) {
+                    StateBadgeView(agent: agent)
+                        .offset(x: 3, y: 1)
+                }
+            Text(agent.name ?? agent.displayName)
+                .font(.system(size: 12, weight: .semibold))
+                .lineLimit(1)
+                .layoutPriority(1)
+            if needsYou {
+                Text("Needs you")
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Capsule().fill(PixelPalette.waiting.color))
+                    .foregroundStyle(.black)
+            }
+            Text(needsYou ? duration : "\(agent.state.label) · \(duration)")
+                .foregroundStyle(agent.state.color)
+                .lineLimit(1)
+                .fixedSize()
+            if let detail {
+                Text(detail)
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .help(detail)
+            }
+            Spacer(minLength: 4)
+            if index < 9 {
+                Text("⌘\(index + 1)")
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 8)
+                .fill(selected ? Color.white.opacity(0.12)
+                      : needsYou ? PixelPalette.waiting.color.opacity(0.12) : Color.white.opacity(0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(selected ? Color.white.opacity(0.25) : .clear)
+        )
+        .padding(.leading, Self.indent)
+        .opacity(agent.state == .exited ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Sub-agent \(agent.displayName), \(agent.state.fullLabel)" + (detail.map { ", \($0)" } ?? ""))
+    }
+
+    /// What it waits on, else its last line.
+    private var detail: String? {
+        agent.waitingPreview?.title
+            ?? agent.lastWords?.split(separator: "\n").last.map { String($0) }
     }
 }
 

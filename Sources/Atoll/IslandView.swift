@@ -87,7 +87,7 @@ struct IslandView: View {
                     .accessibilityLabel(hint)
             }
             ForEach(layout.pinned) { agent in
-                CharacterButton(agent: agent, model: model)
+                CharacterButton(agent: agent, model: model, subAgents: layout.subAgents[agent.address] ?? [])
             }
         }
         .padding(.horizontal, IslandLayout.padding)
@@ -139,7 +139,7 @@ struct IslandView: View {
     private func othersRow(_ layout: IslandLayout) -> some View {
         HStack(spacing: 6) {
             ForEach(layout.others) { agent in
-                CharacterButton(agent: agent, model: model)
+                CharacterButton(agent: agent, model: model, subAgents: layout.subAgents[agent.address] ?? [])
             }
         }
         .padding(.horizontal, IslandLayout.padding)
@@ -242,6 +242,8 @@ struct TodayToggleButton: View {
 struct CharacterButton: View {
     let agent: Agent
     let model: IslandModel
+    /// Its sub-agents folded into it (`SubAgents.fold`), counted on a badge.
+    var subAgents: [Agent] = []
     @Environment(AppSettings.self) private var settings
     @State private var frame: CGRect = .zero
 
@@ -252,6 +254,11 @@ struct CharacterButton: View {
             // Overlay keeps the 16pt slot, so anchors and island widths are unchanged.
             StateBadgeView(agent: agent)
                 .offset(x: 3, y: 1)
+        }
+        .overlay(alignment: .topTrailing) {
+            // Top right is free: the needs-you bubble sits top left, the badge bottom right.
+            SubAgentCountBadge(agents: subAgents)
+                .offset(x: 3, y: -1)
         }
         .contentShape(Rectangle())
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
@@ -276,7 +283,8 @@ struct CharacterButton: View {
             }
         }
         .accessibilityElement()
-        .accessibilityLabel("\(agent.displayName), \(agent.state.fullLabel)")
+        .accessibilityLabel("\(agent.displayName), \(agent.state.fullLabel)"
+            + (subAgents.isEmpty ? "" : ", \(subAgents.count) sub-agent\(subAgents.count == 1 ? "" : "s")"))
         .accessibilityAddTraits(.isButton)
     }
 }

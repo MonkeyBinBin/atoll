@@ -79,6 +79,8 @@ struct IslandLayout: Equatable {
     var endInset: CGFloat = 0
     /// "atoll +3": the island is filtered to a space (ticket 42), with how many agents it hides.
     var spaceLabel: String?
+    /// Sub-agents folded into a shown character, by its address (`SubAgents.fold`); counted on a badge on it.
+    var subAgents: [String: [Agent]] = [:]
 
     static let slot: CGFloat = 22
     /// Always-visible buttons (launch, today, list) at the outer end of the right wing.
@@ -91,8 +93,9 @@ struct IslandLayout: Equatable {
     var collapsedWidth: CGFloat { leftWidth + centerWidth + rightWidth }
 
     static func compute(agents: [Agent], geometry: ScreenGeometry, offlineText: String?, spaceLabel: String? = nil) -> IslandLayout {
-        let pinned = agents.filter { $0.state.needsAttention }
-        let others = agents.filter { !$0.state.needsAttention }
+        let (shown, folded) = SubAgents.fold(agents)
+        let pinned = shown.filter { $0.state.needsAttention }
+        let others = shown.filter { !$0.state.needsAttention }
         var hint: String?
         if let offlineText {
             hint = offlineText
@@ -132,7 +135,8 @@ struct IslandLayout: Equatable {
             height: height,
             rightScrolls: othersWidth > rightMax,
             endInset: endInset,
-            spaceLabel: spaceLabel
+            spaceLabel: spaceLabel,
+            subAgents: folded
         )
     }
 }
