@@ -330,11 +330,29 @@ public struct HerdrSpace: Equatable, Sendable, Identifiable, Codable {
     public var terminals: [String]
     /// The space the Herdr window shows.
     public var active: Bool
+    /// Terminals the app shows as idle. The app turns "done" into "idle" once someone looks at it on any
+    /// Herdr client, while herdr-core keeps reporting done.
+    public var idle: [String]
 
-    public init(id: String, name: String, terminals: [String] = [], active: Bool = false) {
+    public init(id: String, name: String, terminals: [String] = [], active: Bool = false, idle: [String] = []) {
         self.id = id
         self.name = name
         self.terminals = terminals
         self.active = active
+        self.idle = idle
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, terminals, active, idle
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        terminals = try c.decode([String].self, forKey: .terminals)
+        active = try c.decode(Bool.self, forKey: .active)
+        // Caches written before this field existed.
+        idle = try c.decodeIfPresent([String].self, forKey: .idle) ?? []
     }
 }
