@@ -55,13 +55,16 @@ public struct TerminalInfo: Decodable, Equatable, Sendable {
     public var template: String?
     public var exitCode: Int?
     public var reason: String?
+    /// The terminal that started this one (`hc run` from inside another terminal): a sub-agent's parent.
+    public var parent: String?
 
     public init(
         address: String, name: String? = nil, argv: [String] = [], cwd: String = "/",
         state: String = "live", createdMs: UInt64? = nil, finishedMs: UInt64? = nil,
         status: CoreStatus? = nil, statusMs: UInt64? = nil, reported: Bool = false,
         turn: UInt64 = 0, title: String = "", foreground: CoreForeground? = nil,
-        labels: [String: String] = [:], template: String? = nil, exitCode: Int? = nil, reason: String? = nil
+        labels: [String: String] = [:], template: String? = nil, exitCode: Int? = nil, reason: String? = nil,
+        parent: String? = nil
     ) {
         self.address = address
         self.name = name
@@ -80,10 +83,11 @@ public struct TerminalInfo: Decodable, Equatable, Sendable {
         self.template = template
         self.exitCode = exitCode
         self.reason = reason
+        self.parent = parent
     }
 
     enum CodingKeys: String, CodingKey {
-        case address, name, argv, cwd, state, status, reported, turn, title, foreground, labels, template, reason
+        case address, name, argv, cwd, state, status, reported, turn, title, foreground, labels, template, reason, parent
         case createdMs = "created_ms"
         case finishedMs = "finished_ms"
         case statusMs = "status_ms"
@@ -109,6 +113,7 @@ public struct TerminalInfo: Decodable, Equatable, Sendable {
         template = try? c.decodeIfPresent(String.self, forKey: .template)
         exitCode = try? c.decodeIfPresent(Int.self, forKey: .exitCode)
         reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+        parent = (try? c.decodeIfPresent(String.self, forKey: .parent)).flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 

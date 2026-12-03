@@ -155,6 +155,8 @@ public struct Agent: Identifiable, Equatable, Sendable {
     public var origin: String?
     /// The backend this agent comes from.
     public var source: AgentSource = .core
+    /// The terminal that started it (a sub-agent's parent), whether or not that one is shown.
+    public var parent: String?
     /// The Herdr space showing its terminal (ticket 42); nil = not in the Herdr window (Other).
     public var spaceID: String?
     public var spaceName: String?

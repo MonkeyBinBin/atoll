@@ -47,12 +47,13 @@ public enum SpaceGrouping {
 
     /// Sections for the list, or nil when no agent is in a space (the list stays flat).
     /// `agents` comes priority-sorted, so ordering sections by their first agent puts the space with whoever
-    /// needs you first on top; inside a section the order is unchanged.
+    /// needs you first on top; inside a section the order is unchanged, except that sub-agents follow the agent
+    /// that started them (`SubAgents.familyOrder`).
     public static func sections(_ agents: [Agent]) -> [SpaceSection]? {
         guard agents.contains(where: { $0.spaceID != nil }) else { return nil }
         var sections: [SpaceSection] = []
         var index: [SpaceFilter: Int] = [:]
-        for agent in agents {
+        for agent in SubAgents.familyOrder(agents) {
             let filter: SpaceFilter = agent.spaceID.map { .space($0) } ?? .other
             if let at = index[filter] {
                 sections[at].agents.append(agent)
@@ -64,9 +65,9 @@ public enum SpaceGrouping {
         return sections
     }
 
-    /// The list's order: sections flattened, or `agents` as is without spaces. ↑↓ and ⌘1–9 follow it.
+    /// The list's order: sections flattened, or families in `agents`' order without spaces. ↑↓ and ⌘1–9 follow it.
     public static func listOrder(_ agents: [Agent]) -> [Agent] {
-        sections(agents)?.flatMap(\.agents) ?? agents
+        sections(agents)?.flatMap(\.agents) ?? SubAgents.familyOrder(agents)
     }
 
     /// What the filter still means now: a space Herdr no longer has (with spaces known), or Other with

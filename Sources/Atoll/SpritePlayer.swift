@@ -418,6 +418,12 @@ struct StateBadgeView: View {
         "unknown": [".###.", "...#.", "..#..", ".....", "..#.."],
     ]
 
+    /// The badge's color: the state's, with Idle's for an idle-looking sprite and an acknowledged Done.
+    static func color(for agent: Agent) -> Color {
+        let tag = tag(for: agent)
+        return (tag == "idle" || tag == "read" ? AgentState.idle : agent.state).color
+    }
+
     static func tag(for agent: Agent) -> String? {
         if agent.interruptFeedback == nil, agent.state == .done, agent.acknowledged { return "read" }
         let tag = SpriteLibrary.tagName(for: agent)
@@ -426,25 +432,75 @@ struct StateBadgeView: View {
 
     var body: some View {
         if let tag = Self.tag(for: agent), let glyph = Self.glyphs[tag == "read" ? "done" : tag] {
-            let px = CGFloat(scale)
-            let color = (tag == "idle" || tag == "read" ? AgentState.idle : agent.state).color
-            Canvas { context, _ in
-                // Backing: 7×7 with the corners knocked off.
-                var backing = Path()
-                backing.addRect(CGRect(x: px, y: 0, width: 5 * px, height: 7 * px))
-                backing.addRect(CGRect(x: 0, y: px, width: 7 * px, height: 5 * px))
-                context.fill(backing, with: .color(Color(red: 0.10, green: 0.08, blue: 0.13)))
-                var lit = Path()
-                for (row, line) in glyph.enumerated() {
-                    for (col, char) in line.enumerated() where char == "#" {
-                        lit.addRect(CGRect(x: CGFloat(col + 1) * px, y: CGFloat(row + 1) * px, width: px, height: px))
-                    }
+            PixelBadge(glyph: glyph, color: Self.color(for: agent), scale: scale)
+        }
+    }
+}
+
+/// A 5×5 glyph ("#" = lit pixel) on a 7×7 dark backing with the corners knocked off.
+struct PixelBadge: View {
+    let glyph: [String]
+    let color: Color
+    var scale: Int = 1
+
+    var body: some View {
+        let px = CGFloat(scale)
+        Canvas { context, _ in
+            var backing = Path()
+            backing.addRect(CGRect(x: px, y: 0, width: 5 * px, height: 7 * px))
+            backing.addRect(CGRect(x: 0, y: px, width: 7 * px, height: 5 * px))
+            context.fill(backing, with: .color(Color(red: 0.10, green: 0.08, blue: 0.13)))
+            var lit = Path()
+            for (row, line) in glyph.enumerated() {
+                for (col, char) in line.enumerated() where char == "#" {
+                    lit.addRect(CGRect(x: CGFloat(col + 1) * px, y: CGFloat(row + 1) * px, width: px, height: px))
                 }
-                context.fill(lit, with: .color(color))
             }
-            .frame(width: 7 * px, height: 7 * px)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+            context.fill(lit, with: .color(color))
+        }
+        .frame(width: 7 * px, height: 7 * px)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Sub-agents folded into a character on the collapsed island: how many (1–9, then "+") in the pixel badge
+/// style, colored by the one that most wants a look (Working, then an unread Done, then the rest).
+struct SubAgentCountBadge: View {
+    let agents: [Agent]
+
+    private static let digits: [[String]] = [
+        ["..#..", ".##..", "..#..", "..#..", ".###."],
+        ["####.", "....#", ".###.", "#....", "#####"],
+        ["####.", "....#", ".###.", "....#", "####."],
+        ["#..#.", "#..#.", "#####", "...#.", "...#."],
+        ["#####", "#....", "####.", "....#", "####."],
+        [".###.", "#....", "####.", "#...#", ".###."],
+        ["#####", "....#", "...#.", "..#..", "..#.."],
+        [".###.", "#...#", ".###.", "#...#", ".###."],
+        [".###.", "#...#", ".####", "....#", ".###."],
+    ]
+    private static let more = [".....", "..#..", ".###.", "..#..", "....."]
+
+    static func glyph(count: Int) -> [String] {
+        (1...9).contains(count) ? digits[count - 1] : more
+    }
+
+    /// The sub-agent whose state colors the badge.
+    static func lead(_ agents: [Agent]) -> Agent? {
+        func rank(_ agent: Agent) -> Int {
+            switch agent.state {
+            case .working, .starting: 0
+            case .done where !agent.acknowledged: 1
+            default: 2
+            }
+        }
+        return agents.min { rank($0) < rank($1) }
+    }
+
+    var body: some View {
+        if let lead = Self.lead(agents) {
+            PixelBadge(glyph: Self.glyph(count: agents.count), color: StateBadgeView.color(for: lead))
         }
     }
 }

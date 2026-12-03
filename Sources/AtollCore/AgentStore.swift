@@ -855,6 +855,7 @@ public final class AgentStore {
                 origin: (info.labels[Self.originLabel] ?? info.labels[Self.legacyOriginLabel]).flatMap { $0.isEmpty ? nil : $0 }
             )
             agent.source = record.source
+            agent.parent = info.parent
             agent.session = SessionHint(labels: info.labels, pid: info.foreground?.pid)
             if record.source == .core {
                 if let space = spaceByTerminal[info.address] {

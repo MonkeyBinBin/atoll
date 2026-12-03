@@ -114,6 +114,20 @@ struct IslandLayoutTests {
         #expect(error.hint == "Claude Code · web has an error")
     }
 
+    @Test("sub-agents fold into their parent's slot; a waiting one is pinned on its own")
+    func subAgents() {
+        var child = agent("c", .working)
+        child.parent = "p"
+        var waiting = agent("n", .needsYou(.permission))
+        waiting.parent = "p"
+        let list = [agent("p", .done), child, waiting]
+        let layout = IslandLayout.compute(agents: list, geometry: external, offlineText: nil)
+        #expect(layout.pinned.map(\.address) == ["n"])
+        #expect(layout.others.map(\.address) == ["p"])
+        #expect(layout.subAgents.mapValues { $0.map(\.address) } == ["p": ["c"]])
+        #expect(layout.rightWidth == slot + padding * 2 + buttons + 1)
+    }
+
     @Test("an offline text replaces the hint, even with nothing pinned")
     func offline() {
         let layout = IslandLayout.compute(
