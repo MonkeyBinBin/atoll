@@ -94,6 +94,18 @@ struct WireDecodingTests {
         #expect(CoreRPCAdapter.spaces(inHerdrAppLs: Data("not json".utf8)) == [])
     }
 
+    @Test("herdr-app ls: terminals the app shows as idle; a cache from before the field decodes with none")
+    func idleFromLs() throws {
+        let ls = #"{"spaces":[{"id":"sp1","name":"orientai","tabs":[{"id":"tb1","terminals":[{"terminal":"t9x","status":"idle"},{"terminal":"t9n","status":"working"},{"terminal":"t9m","status":null,"sub_agents":["t9z"]}]}]}]}"#
+        #expect(CoreRPCAdapter.spaces(inHerdrAppLs: Data(ls.utf8)) == [
+            HerdrSpace(id: "sp1", name: "orientai", terminals: ["t9x", "t9n", "t9m", "t9z"], idle: ["t9x"]),
+        ])
+        let old = #"[{"id":"sp1","name":"atoll","terminals":["t1"],"active":true}]"#
+        #expect(try JSONDecoder().decode([HerdrSpace].self, from: Data(old.utf8)) == [
+            HerdrSpace(id: "sp1", name: "atoll", terminals: ["t1"], active: true),
+        ])
+    }
+
     @Test func herdrAppAddress() {
         #expect(CoreRPCAdapter.terminalAddress(inHerdrAppOutput: Data(#"{"ok":true,"tab":"tb1","terminal":"t4a"}"#.utf8)) == "t4a")
         #expect(CoreRPCAdapter.terminalAddress(inHerdrAppOutput: Data(#"{"ok":true}"#.utf8)) == nil)

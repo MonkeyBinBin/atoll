@@ -7,6 +7,8 @@ import Foundation
 final class SpaceTracker {
     /// The app's spaces changed (emptied when it quits). The store publishes them and rebuilds.
     var onChange: @MainActor ([HerdrSpace]) -> Void = { _ in }
+    /// Every successful read, changed or not, with when it started (statuses in it are from no earlier).
+    var onRead: @MainActor (_ spaces: [HerdrSpace], _ startedAt: Date) -> Void = { _, _ in }
     /// A read brought new non-empty spaces; they replaced `cached`.
     var onCached: @MainActor ([HerdrSpace]) -> Void = { _ in }
     /// `pendingNames` changed.
@@ -81,11 +83,13 @@ final class SpaceTracker {
         timer?.cancel()
         timer = nil
         let generation = generation
+        let startedAt = scheduler.now
         // Weak like the timer it schedules: neither the read nor the next refresh keeps the tracker alive.
         Task { [weak self, client] in
             let result = try? await client.spaces()
             guard let self, generation == self.generation else { return }
             self.refreshing = false
+            if let result { self.onRead(result, startedAt) }
             if let result, result != self.spaces {
                 self.spaces = result
                 self.onChange(result)

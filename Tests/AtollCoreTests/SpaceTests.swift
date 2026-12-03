@@ -178,3 +178,51 @@ struct SpaceTests {
         }
     }
 }
+
+@MainActor
+@Suite("Herdr seen sync")
+struct HerdrSeenSyncTests {
+    func space(idle: [String]) -> HerdrSpace {
+        HerdrSpace(id: "sp1", name: "orientai", terminals: ["t1", "t2"], idle: idle)
+    }
+
+    @Test("a Done agent the Herdr app shows as idle counts as seen; one it still shows as done doesn't")
+    func acknowledges() async {
+        let h = Harness()
+        h.client.spacesResult = .success([space(idle: ["t1"])])
+        h.connect([term("t1", "done"), term("t2", "done")])
+        h.scheduler.advance(by: 1)
+        h.store.herdrAppRunning = true
+        await settle()
+        #expect(h.store.agent("t1")?.acknowledged == true)
+        #expect(h.store.agent("t2")?.acknowledged == false)
+    }
+
+    @Test("an agent Atoll sees as idle or working isn't touched")
+    func onlyDone() async {
+        let h = Harness()
+        h.client.spacesResult = .success([space(idle: ["t1", "t2"])])
+        h.connect([term("t1", "working"), term("t2", "idle")])
+        h.scheduler.advance(by: 1)
+        h.store.herdrAppRunning = true
+        await settle()
+        #expect(h.state("t1") == .working)
+        #expect(h.store.agent("t1")?.acknowledged == false)
+        #expect(h.store.agent("t2")?.acknowledged == false)
+    }
+
+    @Test("a Done that arrives after the read started isn't acknowledged by it")
+    func staleRead() async {
+        let h = Harness()
+        h.client.spacesResult = .success([space(idle: ["t1"])])
+        h.connect([term("t1", "working")])
+        h.scheduler.advance(by: 1)
+        h.store.herdrAppRunning = true
+        // The read is in flight (it answers on the next yield); the turn ends meanwhile.
+        h.scheduler.advance(by: 1)
+        h.status("t1", "done", seq: 11)
+        await settle()
+        #expect(h.state("t1") == .done)
+        #expect(h.store.agent("t1")?.acknowledged == false)
+    }
+}

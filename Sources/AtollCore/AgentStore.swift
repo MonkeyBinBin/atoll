@@ -402,6 +402,7 @@ public final class AgentStore {
             self?.spaces = spaces
             self?.rebuild()
         }
+        spaceTracker.onRead = { [weak self] spaces, startedAt in self?.acknowledgeSeenInHerdr(spaces, readStartedAt: startedAt) }
         spaceTracker.onCached = { [weak self] spaces in self?.onSpacesCached?(spaces) }
         spaceTracker.onPendingNamesChange = { [weak self] names in self?.onPendingSpaceNamesChanged?(names) }
         spaceTracker.terminals = { [weak self] in
@@ -1240,6 +1241,22 @@ public final class AgentStore {
             if let since = agent.waitingSince { waiting[agent.address] = since }
         }
         reminders.sync(waiting: waiting) { [records] in records[$0]?.waitingSince }
+    }
+
+    /// Done agents the Herdr app shows as idle were looked at there: acknowledged as if opened here. Only for
+    /// agents whose status hasn't changed since the read started, so a stale read can't swallow a newer Done.
+    /// One way: Herdr has no way to be told an agent was seen here.
+    private func acknowledgeSeenInHerdr(_ spaces: [HerdrSpace], readStartedAt: Date) {
+        let idle = Set(spaces.flatMap(\.idle))
+        guard !idle.isEmpty else { return }
+        var changed = false
+        for (address, record) in records where record.source == .core && idle.contains(address)
+            && state(of: record) == .done && runtimes[address]?.acknowledged != true {
+            if let since = record.lastStatusChange, since >= readStartedAt { continue }
+            runtimes[address, default: AgentRuntime()].acknowledged = true
+            changed = true
+        }
+        if changed { rebuild() }
     }
 
     // MARK: Panel

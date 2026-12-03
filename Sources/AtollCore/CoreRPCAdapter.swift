@@ -375,10 +375,15 @@ public final class CoreRPCAdapter: HerdrClient, Sendable {
             guard let id = space["id"] as? String else { return nil }
             let name = (space["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? id
             var terminals: [String] = []
+            var idle: [String] = []
             for tab in space["tabs"] as? [[String: Any]] ?? [] {
-                terminals += addresses(in: tab["terminals"] as? [Any] ?? [])
+                let entries = tab["terminals"] as? [Any] ?? []
+                terminals += addresses(in: entries)
+                for case let entry as [String: Any] in entries where entry["status"] as? String == "idle" {
+                    if let address = entry["terminal"] as? String { idle.append(address) }
+                }
             }
-            return HerdrSpace(id: id, name: name, terminals: terminals, active: (space["active"] as? Bool) ?? false)
+            return HerdrSpace(id: id, name: name, terminals: terminals, active: (space["active"] as? Bool) ?? false, idle: idle)
         }
     }
 
