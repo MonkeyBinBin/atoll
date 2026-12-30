@@ -45,10 +45,9 @@ struct AgentListView: View {
                         }
                     }
                     .paneScroll(fills: model.windowed)
-                    .onChange(of: model.selection) { _, index in
-                        let agents = model.listAgents
-                        guard agents.indices.contains(index) else { return }
-                        withAnimation { proxy.scrollTo(agents[index].id) }
+                    .onChange(of: model.selectedAddress) { _, address in
+                        guard let agent = model.listAgents.first(where: { $0.address == address }) else { return }
+                        withAnimation { proxy.scrollTo(agent.id) }
                     }
                 }
             }
@@ -89,13 +88,13 @@ struct AgentListView: View {
     private func card(_ agent: Agent, index: Int, now: Date, nested: Bool) -> some View {
         Group {
             if nested {
-                SubAgentRow(agent: agent, store: model.store, index: index, selected: model.isSelected(agent, index: index), now: now)
+                SubAgentRow(agent: agent, store: model.store, index: index, selected: model.isSelected(agent), now: now)
             } else {
                 AgentCard(
                     agent: agent,
                     store: model.store,
                     index: index,
-                    selected: model.isSelected(agent, index: index),
+                    selected: model.isSelected(agent),
                     now: now,
                     animate: model.animating,
                     answerKeys: model.mode == .list,

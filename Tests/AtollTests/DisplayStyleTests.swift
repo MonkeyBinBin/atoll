@@ -72,3 +72,72 @@ struct DisplayStyleTests {
         #expect(!model.animating)
     }
 }
+
+/// A core whose agents the test sets.
+private final class StagedClient: HerdrClient, Sendable {
+    @MainActor private var onUpdate: (@MainActor (ClientUpdate) -> Void)?
+    @MainActor private var seq: UInt64 = 1
+
+    @MainActor func start(onUpdate: @escaping @MainActor (ClientUpdate) -> Void) {
+        self.onUpdate = onUpdate
+        onUpdate(.connected(CoreHello(generation: 1, version: "0.1.20", methods: AgentStore.requiredMethods)))
+    }
+
+    @MainActor func show(_ states: [(String, String)]) {
+        seq += 1
+        onUpdate?(.snapshot(seq: seq, terminals: states.map { address, state in
+            TerminalInfo(address: address, name: nil, argv: ["claude"], cwd: "/tmp",
+                         status: CoreStatus(state: state, app: "claude-code", kind: state == "blocked" ? "permission" : nil),
+                         statusMs: 1, reported: true, turn: 1)
+        }))
+    }
+
+    @MainActor func reconnect() {}
+    @MainActor func stop() {}
+    func read(terminal: String, lines: Int) async throws -> ReadOutput { ReadOutput(text: "", how: "history") }
+    func send(terminal: String, text: String, force: Bool) async throws -> SendOutput { SendOutput(started: true) }
+    func keys(terminal: String, keys: [String]) async throws {}
+    func interrupt(terminal: String) async throws -> InterruptOutcome { .stopped }
+    func templates() async throws -> [TemplateInfo] { [] }
+    func isHerdrAppRunning() async -> Bool { false }
+    func spaces() async throws -> [HerdrSpace] { [] }
+    func launch(_ request: LaunchRequest) async throws -> LaunchOutput { throw HerdrError(kind: "test", message: "") }
+    func focus(terminal: String) async throws {}
+}
+
+@Suite("List selection")
+@MainActor
+struct ListSelectionTests {
+    @Test("the selection stays on its agent when the list reorders, and on nobody when that agent leaves",
+          arguments: [DisplayStyle.island, .window])
+    func followsAgent(style: DisplayStyle) {
+        let suite = "atoll.tests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let settings = AppSettings(defaults: defaults)
+        settings.displayStyle = style
+        let client = StagedClient()
+        let store = AgentStore(clients: [(.core, client)], scheduler: LiveScheduler())
+        defer { store.stop() }
+        let model = IslandModel(store: store, settings: settings)
+        store.start()
+        client.show([("t1", "blocked"), ("t2", "working")])
+        model.showList()
+        #expect(model.selectedAddress == "t1")
+
+        // t2 now waits and t1 works: they swap rows.
+        client.show([("t1", "working"), ("t2", "blocked")])
+        model.validate()
+        #expect(model.listAgents.map(\.address) == ["t2", "t1"])
+        #expect(model.selectedAddress == "t1")
+        #expect(model.selection == 1)
+
+        client.show([("t2", "blocked")])
+        model.validate()
+        #expect(model.selection == nil)
+        model.openSelected()
+        #expect(model.mode == .list)
+        model.moveSelection(1)
+        #expect(model.selectedAddress == "t2")
+    }
+}
