@@ -22,29 +22,14 @@ struct DisplayStyleTests {
     func stored() {
         defer { defaults.removePersistentDomain(forName: suite) }
         #expect(AppSettings(defaults: defaults).displayStyle == .island)
-        AppSettings(defaults: defaults).displayStyle = .window
-        #expect(AppSettings(defaults: defaults).displayStyle == .window)
+        AppSettings(defaults: defaults).displayStyle = .ornament
+        #expect(AppSettings(defaults: defaults).displayStyle == .ornament)
+        // The two-pane window became the floating atoll.
+        defaults.set("window", forKey: "displayStyle")
+        #expect(AppSettings(defaults: defaults).displayStyle == .ornament)
     }
 
-    @Test("the window never collapses: closing, escaping and toggling all rest on the list")
-    func windowRests() {
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = model(.window)
-        #expect(model.mode == .list)
-        model.openToday()
-        model.collapse()
-        #expect(model.mode == .list)
-        model.openLaunch()
-        model.escape()
-        #expect(model.mode == .list)
-        model.escape()
-        #expect(model.mode == .list)
-        model.toggleList()
-        #expect(model.mode == .list)
-        #expect(!model.hiddenByFullScreen)
-    }
-
-    @Test("switching starts from the new style's resting state and calls back once per change")
+    @Test("switching closes what was open and calls back once per change")
     func switching() {
         defer { defaults.removePersistentDomain(forName: suite) }
         let model = model(.island)
@@ -53,9 +38,9 @@ struct DisplayStyleTests {
             changes += 1
             model.displayStyleChanged()
         }
+        model.openToday()
+        model.settings.displayStyle = .ornament
         #expect(model.mode == .collapsed)
-        model.settings.displayStyle = .window
-        #expect(model.mode == .list)
         model.openToday()
         model.settings.displayStyle = .island
         #expect(model.mode == .collapsed)
@@ -63,10 +48,10 @@ struct DisplayStyleTests {
         #expect(changes == 2)
     }
 
-    @Test("animations stop while the window can't be seen")
+    @Test("animations stop while the atoll can't be seen")
     func animating() {
         defer { defaults.removePersistentDomain(forName: suite) }
-        let model = model(.window)
+        let model = model(.ornament)
         #expect(model.animating)
         model.windowOnScreen = false
         #expect(!model.animating)
@@ -109,7 +94,7 @@ private final class StagedClient: HerdrClient, Sendable {
 @MainActor
 struct ListSelectionTests {
     @Test("the selection stays on its agent when the list reorders, and on nobody when that agent leaves",
-          arguments: [DisplayStyle.island, .window])
+          arguments: DisplayStyle.allCases)
     func followsAgent(style: DisplayStyle) {
         let suite = "atoll.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!

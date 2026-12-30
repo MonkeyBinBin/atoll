@@ -1,7 +1,7 @@
 import AppKit
 import AtollCore
 
-/// Menu bar icon: waiting-count badge, Show/Hide Island (or Show Window), Switch to Window / Island, Today…,
+/// Menu bar icon: waiting-count badge, Show/Hide Island (or Atoll), Switch to Floating Atoll / Island, Today…,
 /// Settings…, Quit. Nothing else.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
@@ -10,17 +10,14 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let settings: AppSettings
     private let openSettings: () -> Void
     private let openToday: () -> Void
-    private let showWindow: () -> Void
-    private let styleItem = NSMenuItem(title: "Switch to Window", action: #selector(switchStyle), keyEquivalent: "")
+    private let styleItem = NSMenuItem(title: "Switch to Floating Atoll", action: #selector(switchStyle), keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Hide Island", action: #selector(toggleIsland), keyEquivalent: "")
 
-    init(store: AgentStore, settings: AppSettings, openSettings: @escaping () -> Void, openToday: @escaping () -> Void,
-         showWindow: @escaping () -> Void) {
+    init(store: AgentStore, settings: AppSettings, openSettings: @escaping () -> Void, openToday: @escaping () -> Void) {
         self.store = store
         self.settings = settings
         self.openSettings = openSettings
         self.openToday = openToday
-        self.showWindow = showWindow
         super.init()
         let menu = NSMenu()
         menu.delegate = self
@@ -61,19 +58,17 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     }
 
     private func updateTitles() {
-        let windowed = settings.displayStyle == .window
-        let place = settings.displayStyle == .ornament ? "Atoll" : "Island"
-        // The window may be open but behind others: always offer to bring it up (its close button hides it).
-        toggleItem.title = windowed ? "Show Window" : settings.islandVisible ? "Hide \(place)" : "Show \(place)"
-        styleItem.title = windowed ? "Switch to Island" : "Switch to Window"
+        let floating = settings.displayStyle == .ornament
+        toggleItem.title = (settings.islandVisible ? "Hide " : "Show ") + (floating ? "Atoll" : "Island")
+        styleItem.title = floating ? "Switch to Island" : "Switch to Floating Atoll"
     }
 
     @objc private func switchStyle() {
-        settings.displayStyle = settings.displayStyle == .window ? .island : .window
+        settings.displayStyle = settings.displayStyle == .ornament ? .island : .ornament
     }
 
     @objc private func toggleIsland() {
-        if settings.displayStyle == .window { showWindow() } else { settings.islandVisible.toggle() }
+        settings.islandVisible.toggle()
     }
 
     @objc private func showToday() {

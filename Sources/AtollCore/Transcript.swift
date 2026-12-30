@@ -19,11 +19,14 @@ public struct TranscriptEntry: Equatable, Sendable {
     public var text: String
     /// Ties a tool result to its call (several calls can run before their results arrive).
     public var id: String?
+    /// The terminal a message typed in through herdr-core came from (`t7`); nil = the user's own.
+    public var from: String?
 
-    public init(_ kind: Kind, _ text: String, id: String? = nil) {
+    public init(_ kind: Kind, _ text: String, id: String? = nil, from: String? = nil) {
         self.kind = kind
         self.text = text
         self.id = id
+        self.from = from
     }
 }
 
@@ -112,7 +115,7 @@ public enum TranscriptParser {
         }
         if claudeSkippedTags.contains(where: { text.hasPrefix("<\($0)") }) { return [] }
         // A message typed in through herdr-core (`hc send`, Atoll's reply box): `<hc from="t7">text</hc>`.
-        if let inner = hcInner(text) { return inner.isEmpty ? [] : [TranscriptEntry(.user, capped(inner))] }
+        if let inner = hcInner(text) { return inner.isEmpty ? [] : [TranscriptEntry(.user, capped(inner), from: hcSender(text))] }
         return [TranscriptEntry(.user, capped(text))]
     }
 
@@ -123,6 +126,14 @@ public enum TranscriptParser {
         let name = text[text.index(text.startIndex, offsetBy: 3)..<open]
         guard name.isEmpty || name.first == " " else { return nil }
         return String(text[text.index(after: open)..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// `t7` of `<hc from="t7">…`.
+    static func hcSender(_ text: String) -> String? {
+        guard hcInner(text) != nil, let end = text.firstIndex(of: ">"),
+              let open = text[..<end].range(of: " from=\""),
+              let close = text[open.upperBound..<end].firstIndex(of: "\""), close > open.upperBound else { return nil }
+        return String(text[open.upperBound..<close])
     }
 
     /// The text inside `<name>…</name>`, trimmed; nil when the tag is missing.
@@ -147,7 +158,7 @@ public enum TranscriptParser {
                 case "input_text":
                     let text = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     guard role == "user", !text.isEmpty, !codexInjected(text) else { return nil }
-                    return TranscriptEntry(.user, capped(text))
+                    return TranscriptEntry(.user, capped(text), from: hcSender(text))
                 case "input_image":
                     return role == "user" ? TranscriptEntry(.user, "[image]") : nil
                 case "output_text":

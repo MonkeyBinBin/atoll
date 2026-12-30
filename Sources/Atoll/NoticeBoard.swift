@@ -1,7 +1,7 @@
 import AtollCore
 import SwiftUI
 
-/// PROTOTYPE (demo mode only): the agent list on the floating atoll, a wooden board on two posts with a note
+/// The agent list on the floating atoll, a wooden board on two posts with a note
 /// pinned up per agent. Notes are short; the selected one also says what changed and where. Keys as in the list.
 struct NoticeBoard: View {
     @Bindable var model: IslandModel
@@ -123,7 +123,7 @@ struct NoticeBoard: View {
         } else {
             let ordered = model.listAgents
             // Without spaces: everyone in one, untitled.
-            let sections = SpaceGrouping.sections(model.listedAgents)?.map { (id: $0.id, name: $0.name, agents: $0.agents) }
+            let sections = SpaceGrouping.sections(model.store.agents)?.map { (id: $0.id, name: $0.name, agents: $0.agents) }
                 ?? [(id: "", name: "", agents: ordered)]
             let nested = SubAgents.roots(model.store.agents)
             ScrollViewReader { proxy in
@@ -194,7 +194,7 @@ private struct AgentNote: View {
     private var store: AgentStore { model.store }
 
     var body: some View {
-        let selected = model.isSelected(agent)
+        let selected = (agent.address == model.selectedAddress)
         HStack(alignment: .top, spacing: 9) {
             AgentSprite(agent: agent, store: store, scale: nested ? 1 : 2)
                 .frame(width: nested ? 16 : 32, height: nested ? 16 : 32)

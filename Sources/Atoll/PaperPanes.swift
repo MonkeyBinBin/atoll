@@ -1,7 +1,7 @@
 import AtollCore
 import SwiftUI
 
-/// PROTOTYPE (demo mode only): the launch form on the floating atoll, a recruiting poster on an unrolled scroll.
+/// The launch form on the floating atoll, a recruiting poster on an unrolled scroll.
 struct RecruitScroll: View {
     let model: IslandModel
 
@@ -92,7 +92,7 @@ struct RecruitPicker: View {
     }
 }
 
-/// PROTOTYPE (demo mode only): today's finished turns on the floating atoll, as the page of a ship's log, newest
+/// Today's finished turns on the floating atoll, as the page of a ship's log, newest
 /// first. A click on an entry lets that agent talk.
 struct ShipLog: View {
     @Bindable var model: IslandModel

@@ -199,7 +199,7 @@ final class DebugHook {
                     }
                 }
             case "style":
-                // style <island|window|ornament>
+                // style <island|ornament>
                 if parts.count > 1, let style = DisplayStyle(rawValue: parts[1]) { model.settings.displayStyle = style }
             case "large": model.settings.largePanel.toggle()
             case "today": model.openToday()

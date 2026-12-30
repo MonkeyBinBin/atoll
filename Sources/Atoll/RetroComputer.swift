@@ -2,7 +2,7 @@ import AppKit
 import AtollCore
 import SwiftUI
 
-/// PROTOTYPE (demo mode only): an agent's full panel on the floating atoll, as an old computer standing on the
+/// An agent's full panel on the floating atoll, as an old computer standing on the
 /// desktop. A window of its own: dragged by its title bar, resized at its edges, open until it's closed.
 struct RetroComputer: View {
     let model: IslandModel

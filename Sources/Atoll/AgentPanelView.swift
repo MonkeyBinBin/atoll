@@ -181,10 +181,10 @@ struct AgentPanelView: View {
                 Button {
                     model.escape()
                 } label: {
-                    Image(systemName: model.windowed ? "xmark" : "list.bullet")
+                    Image(systemName: "list.bullet")
                 }
                 .buttonStyle(.borderless)
-                .help(model.windowed ? "Close (esc)" : "Back to agent list (esc)")
+                .help("Back to agent list (esc)")
             }
         }
         .padding(.horizontal, 6)
@@ -195,20 +195,20 @@ struct AgentPanelView: View {
         )
         .padding(.horizontal, -6)
         .padding(.vertical, -4)
-        // The whole info row collapses the island in one click (the window has nothing to collapse).
+        // The whole info row collapses the island in one click (the computer's window has nothing to collapse).
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !ownWindow else { return }
+            guard !computer else { return }
             if headerHovered { NSCursor.pop() }
             headerHovered = false
             model.collapse()
         }
         .onHover { inside in
-            guard !ownWindow, inside != headerHovered else { return }
+            guard !computer, inside != headerHovered else { return }
             withAnimation(.easeOut(duration: 0.12)) { headerHovered = inside }
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help(ownWindow ? "" : "Collapse to the island")
+        .help(computer ? "" : "Collapse to the island")
     }
 
     private var targetLabel: String {
@@ -222,11 +222,8 @@ struct AgentPanelView: View {
 
     /// nil = fill the window.
     private var outputHeight: CGFloat? {
-        ownWindow ? nil : settings.largePanel ? 460 : 220
+        computer ? nil : settings.largePanel ? 460 : 220
     }
-
-    /// In a window the user sizes, rather than on the island.
-    private var ownWindow: Bool { model.windowed || computer }
 
     @ViewBuilder
     private var outputSection: some View {
@@ -303,7 +300,7 @@ struct AgentPanelView: View {
                 Button { settings.adjustFontSize(1) } label: { Image(systemName: "textformat.size.larger") }
                     .buttonStyle(.borderless)
                     .help("Larger text (⌘+)")
-                if !ownWindow {
+                if !computer {
                     Button {
                         settings.largePanel.toggle()
                     } label: {
@@ -662,7 +659,7 @@ struct AgentPanelView: View {
             if let origin = agent.origin.map(OriginApp.init(origin:)), origin.canActivate {
                 // Started from a terminal outside Herdr: jump back to it.
                 Button {
-                    if !ownWindow { model.collapse() }
+                    if !computer { model.collapse() }
                     origin.activate()
                 } label: {
                     Label("Switch to \(origin.name)", systemImage: "macwindow")

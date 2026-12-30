@@ -34,7 +34,7 @@ struct TodayView: View {
                 Text(emptyText)
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: model.windowed ? .infinity : nil)
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 24)
             } else {
                 ScrollView {
@@ -45,7 +45,7 @@ struct TodayView: View {
                     }
                     .padding(8)
                 }
-                .paneScroll(fills: model.windowed)
+                .paneScroll()
             }
         }
         .onChange(of: agentChoices.map(\.address)) { _, addresses in

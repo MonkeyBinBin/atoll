@@ -94,9 +94,13 @@ macOS 瀏海上的像素風「動態島」，即時顯示本機所有 AI coding 
 
 ### 外觀與顯示
 
-- 顯示方式可在 Settings › Display 選擇（或用 menu bar 的「Switch to Window／Island」）：
+- 顯示方式可在 Settings › Display 選擇（或用 menu bar 的「Switch to Floating Atoll／Island」）：
   - Island：螢幕頂端的動態島（預設）
-  - Window：一般桌面視窗，左邊清單、右邊面板／啟動表單／Today，可縮放並記住位置，有 Dock 圖示與選單；清單頂端的 space 篩選直接作用在清單。關閉視窗後 Atoll 仍在 menu bar 執行，點 Dock 圖示、menu bar 的「Show Window」或按 `⌥⌘A` 叫回來。這個模式沒有對話泡泡與 hover card，提醒走 macOS 通知
+  - Floating atoll：浮在桌面上的像素環礁，沒有視窗外框，大小隨 agent 數量變化
+    - 一個 agent 一座小島，同 space 的共用一片潟湖，子 agent 以木橋接到派出它的 agent；閒置的子 agent 收回主島，以 `+n` 標示
+    - 平時在桌面層，有 agent 需要你時升到最前；拖曳移動，右鍵選單調整大小與置頂
+    - 點角色：它用對話泡泡說話，可直接回答或回話，「Terminal」打開完整面板；點海面：告示牌清單，從那裡進入啟動表單與 Today
+    - agent 用 `hc send` 傳訊息給另一個 agent，會有紙船開過去（從收件者的對話紀錄判斷，支援 Claude Code 與 Codex；回合進行中收到的訊息不顯示）；子 agent 完成時沿橋送出燈籠
 - 環礁場景：海浪、跳魚，天空與日月依本機時間從黎明變化到深夜；等待／出錯的 agent 腳下映出黃光／紅光（可關閉 Decorations 回到純黑）
 - 全螢幕時預設只顯示需要注意的 agent，沒有就隱藏（可改為照常顯示或一律隱藏）
 - 多螢幕可指定螢幕或 Follow mouse
@@ -113,7 +117,7 @@ macOS 瀏海上的像素風「動態島」，即時顯示本機所有 AI coding 
 
 | 範圍 | 按鍵 | 動作 |
 | --- | --- | --- |
-| 全域 | `⌥⌘A` | 展開／收起清單；Window 模式為顯示／隱藏視窗（可在設定更改） |
+| 全域 | `⌥⌘A` | 展開／收起清單（可在設定更改） |
 | 全域 | `⌃⌥⌘A` | 打開最早開始等待的 agent（可在設定更改） |
 | 清單 | `↑` `↓`（或 `⌃P` `⌃N`）／ `↩` | 選擇／打開面板 |
 | 清單 | `⌘1`–`⌘9` | 直接打開第 N 個 agent |
@@ -171,7 +175,7 @@ source /path/to/atoll/scripts/shell/atoll.zsh
 open build/Atoll.app
 ```
 
-Atoll 是 menu bar app（`LSUIElement`），Island 模式沒有 Dock 圖示，Window 模式才有；從 menu bar icon 開關動態島、切換顯示方式、打開設定或結束。
+Atoll 是 menu bar app（`LSUIElement`），沒有 Dock 圖示；從 menu bar icon 開關動態島或環礁、切換顯示方式、打開設定或結束。
 
 開發時用 debug hook 重建並重啟（畫面渲染到 `$ATOLL_DEBUG_DIR/*.png`，並讀取 `$ATOLL_DEBUG_DIR/cmd` 的指令，見 `Sources/Atoll/DebugHook.swift`）：
 
@@ -200,7 +204,7 @@ HERDR_CONTRACT=1 swift test --filter Contract     # 對本機真實 herdr-core �
 Sources/
   AtollCore/   領域核心：各來源 adapter（CoreRPC／HerdrCLI／Cmux）、AgentStore（狀態對映、排序、送出／啟動狀態機）、
                通知與泡泡規則、git 摘要、畫面擷取、space 分組
-  Atoll/       App：動態島 NSPanel、桌面視窗、SwiftUI 視圖、SpritePlayer、menu bar、設定、全域快捷鍵
+  Atoll/       App：動態島 NSPanel、浮動環礁、SwiftUI 視圖、SpritePlayer、menu bar、設定、全域快捷鍵
     Resources/Sprites/   sprite sheet（PNG + Aseprite 風格 JSON）
 Tests/AtollCoreTests/    Swift Testing，以 fake HerdrClient 驗證 AgentStore 行為
 scripts/                 build-app.sh、dev-run.sh、shell 包裝、sprite 產生器

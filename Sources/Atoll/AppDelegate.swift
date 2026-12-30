@@ -12,9 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: AgentStore!
     private var model: IslandModel!
     private var island: IslandController!
-    /// Only in window style.
-    private var mainWindow: MainWindowController?
-    /// Only in ornament style (prototype).
+    /// Only in ornament style.
     private var ornament: OrnamentController?
     private var menuBar: MenuBarController!
     private var notifier: Notifier!
@@ -53,11 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandController(model: model, settings: settings, client: client)
         menuBar = MenuBarController(store: store, settings: settings,
                                     openSettings: { [weak self] in self?.showSettings() },
-                                    openToday: { [weak self] in self?.showToday() },
-                                    showWindow: { [weak self] in self?.surface() })
+                                    openToday: { [weak self] in self?.showToday() })
         notifier = Notifier(settings: settings, store: store) { [weak self] address, draft in
             if let draft { self?.model.draftPrefill[address] = draft }
-            self?.surface()
+            self?.settings.islandVisible = true
             self?.model.openPanel(address)
         }
         store.onTransition = { [weak self] agent, from in
@@ -129,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onReminder = { [weak self] agent, waited in
             self?.notifier.remind(agent, waited: waited)
             self?.island.handleReminder(agent)
+            self?.ornament?.remind(agent)
         }
 
         watchHerdrApp()
@@ -163,58 +161,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // After the Settings picker or menu that changed it is done with its event.
             DispatchQueue.main.async { [weak self] in self?.applyDisplayStyle() }
         }
-        // The ornament is a demo-mode prototype.
-        if settings.displayStyle == .ornament, !demo { settings.displayStyle = .island }
         if !model.onIsland { applyDisplayStyle() }
         store.start()
     }
 
-    /// Dock icon or window clicked open again (window style only: the island has no Dock icon).
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        guard mainWindow != nil else { return true }
-        surface()
-        return false
-    }
-
-    /// Shows the island, or brings the window to the front.
-    private func surface() {
-        settings.islandVisible = true
-        mainWindow?.present()
-    }
-
-    /// Window style is a regular app (Dock icon, menus, a window); island style a menu bar accessory without them.
+    /// Swaps the island for the floating atoll, or back. (The island's own window hides itself.)
     private func applyDisplayStyle() {
-        let style = settings.displayStyle
-        guard (style == .window) != (mainWindow != nil) || (style == .ornament) != (ornament != nil) else { return }
-        let settingsOpen = settingsWindow?.isVisible == true
-        if mainWindow != nil, style != .window {
-            mainWindow?.tearDown()
-            mainWindow = nil
-            NSApp.mainMenu = nil
-            NSApp.setActivationPolicy(.accessory)
-        }
-        if ornament != nil, style != .ornament {
-            ornament?.tearDown()
-            ornament = nil
-        }
-        switch style {
-        case .window:
-            NSApp.mainMenu = MainMenu.make(settingsTarget: self, settingsAction: #selector(showSettings))
-            NSApp.setActivationPolicy(.regular)
-            let controller = MainWindowController(model: model, settings: settings, client: client)
-            mainWindow = controller
-            island.debugHook?.panel = controller.window
-            surface()
-        case .ornament:
+        let floating = settings.displayStyle == .ornament
+        guard floating != (ornament != nil) else { return }
+        if floating {
             let controller = OrnamentController(model: model, settings: settings, client: client)
             ornament = controller
+            store.onMessage = { [weak controller] from, to in controller?.send(.boat, from: from, to: to) }
             island.debugHook?.panel = controller.window
-        case .island:
+        } else {
+            store.onMessage = nil
+            ornament?.tearDown()
+            ornament = nil
             island.restoreDebugTarget()
-        }
-        // Changing the policy can drop the app's windows behind others: keep Settings, where it was changed, in front.
-        if settingsOpen {
-            DispatchQueue.main.async { [weak self] in self?.showSettings() }
         }
     }
 
@@ -241,16 +205,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.reminderDelay = settings.reminderMinutes > 0 ? TimeInterval(settings.reminderMinutes * 60) : nil
         HotKeyCenter.shared.register(id: 1, settings.listHotKey) { [weak self] in
             guard let self else { return }
-            if let mainWindow = self.mainWindow {
-                mainWindow.toggle()
-            } else {
-                self.settings.islandVisible = true
-                self.model.toggleList()
-            }
+            self.settings.islandVisible = true
+            self.model.toggleList()
         }
         HotKeyCenter.shared.register(id: 2, settings.waitingHotKey) { [weak self] in
             guard let self else { return }
-            self.surface()
+            self.settings.islandVisible = true
             self.model.openEarliestWaiting()
         }
         _ = settings.displayID
@@ -299,7 +259,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Today's finished turns: a pane, like the list and the launch form.
     private func showToday() {
-        surface()
+        settings.islandVisible = true
         model.openToday()
     }
 }

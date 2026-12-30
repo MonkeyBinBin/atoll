@@ -25,7 +25,7 @@ final class OrnamentState {
     var tail: PixelFrame.Tail?
 }
 
-/// PROTOTYPE (demo mode only): the atoll as a desktop ornament. No frame, see-through around the water, sized by
+/// The atoll as a desktop ornament. No frame, see-through around the water, sized by
 /// its agents. Rests behind other windows, comes to the front while an agent needs you or a card is open.
 /// Hover = info card, click a character = its panel, click the water = the list, drag = move, right-click = menu.
 @MainActor
@@ -156,7 +156,7 @@ final class OrnamentController: NSObject {
         if DemoMode.isOn { startDemoTraffic() }
     }
 
-    /// Prototype: traffic to look at. Real messages will come from the receivers' transcripts.
+    /// Demo mode's agents have no transcripts to find messages in: traffic to look at.
     private func startDemoTraffic() {
         let trips: [(OrnamentEffect.Kind, String, String)] = [
             (.boat, "t1", "t2"), (.lantern, "t6", "t1"), (.boat, "t2", "t1"), (.boat, "t4", "t5"), (.lantern, "t7", "t1"), (.boat, "t6", "t7"),
@@ -432,8 +432,10 @@ final class OrnamentController: NSObject {
             let store = self.model.store
             let host = NSHostingView(rootView: HoverCardView(agent: agent, store: store, now: Date())
                 .padding(6)
-                .background(PixelFrame(fill: OrnamentCard.sea))
-                .environment(\.colorScheme, .dark))
+                .background(PixelFrame(fill: PixelInk.cream, rim: false))
+                .foregroundStyle(PixelInk.outline)
+                .fontDesign(.monospaced)
+                .environment(\.colorScheme, .light))
             self.hoverPanel.contentView = host
             self.hoverPanel.setFrame(self.beside(anchor, size: host.fittingSize, above: true), display: true)
             self.hoverPanel.orderFrontRegardless()
@@ -509,10 +511,19 @@ final class OrnamentController: NSObject {
               let fresh = agents.first(where: { now.contains($0.address) && !waiting.contains($0.address) }) else { return }
         bubbleAgent = fresh.address
         bubbleTask?.cancel()
-        // After it has walked to the front.
+        // After its islet has settled.
         let show = DispatchWorkItem { [weak self] in self?.showBubble(fresh.address) }
         bubbleTask = show
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: show)
+    }
+
+    /// It has been waiting for a while: it says so again.
+    func remind(_ agent: Agent) {
+        guard !closed, settings.speechBubbles, settings.islandVisible, !cardOpen,
+              state.agents.contains(where: { $0.address == agent.address }) else { return }
+        bubbleTask?.cancel()
+        bubbleAgent = agent.address
+        showBubble(agent.address)
     }
 
     private func showBubble(_ address: String) {
@@ -780,16 +791,11 @@ struct OrnamentView: View {
     var body: some View {
         let scale = CGFloat(state.scale)
         ZStack(alignment: .topLeading) {
-            if let image = state.image {
-                Image(decorative: image, scale: 1)
-                    .interpolation(.none)
-                    .resizable()
-                    .frame(width: state.size.width * scale, height: state.size.height * scale)
-            }
+            OrnamentWater(state: state)
             OrnamentTraffic(state: state)
             ForEach(state.agents) { agent in
                 if let feet = state.layout.feet[agent.address] {
-                    AgentSprite(agent: agent, store: model.store, scale: state.scale)
+                    AgentSprite(agent: agent, store: model.store, scale: state.scale, settleAfter: 4)
                         .overlay(alignment: .topTrailing) {
                             let resting = state.subAgents[agent.address]?.count ?? 0
                             if resting > 0 {
@@ -815,6 +821,21 @@ struct OrnamentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.islandAnimating, model.animating)
+    }
+}
+
+/// Sand and sea, on their own so the characters aren't laid out again for each wave.
+private struct OrnamentWater: View {
+    let state: OrnamentState
+
+    var body: some View {
+        if let image = state.image {
+            let scale = CGFloat(state.scale)
+            Image(decorative: image, scale: 1)
+                .interpolation(.none)
+                .resizable()
+                .frame(width: state.size.width * scale, height: state.size.height * scale)
+        }
     }
 }
 
@@ -844,9 +865,6 @@ struct OrnamentCard: View {
     let model: IslandModel
     let state: OrnamentState
     let onHeight: (CGFloat) -> Void
-
-    /// Deep water, behind the hover card.
-    static let sea = PixelColor(0x142C3C).color
 
     static func width(_ model: IslandModel) -> CGFloat {
         switch model.mode {

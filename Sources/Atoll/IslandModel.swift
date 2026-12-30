@@ -141,8 +141,7 @@ struct IslandLayout: Equatable {
     }
 }
 
-/// UI navigation state, shared by the island (collapsed row, list, panel or launch form) and the window, where
-/// the list is always shown and `mode` says what is beside it (`.list` = nothing; never `.collapsed`).
+/// UI navigation state: the collapsed row (or the atoll alone), list, panel, launch form or Today.
 @MainActor
 @Observable
 final class IslandModel {
@@ -230,7 +229,6 @@ final class IslandModel {
 
     func setSpaceFilter(_ filter: SpaceFilter) {
         settings.islandSpace = filter.stored
-        if windowed, selection == nil { select(index: 0) }
     }
 
     var spaceChoices: [(SpaceFilter, String)] {
@@ -255,19 +253,7 @@ final class IslandModel {
     }
 
     /// The list's order (by space when there are spaces); selection and ⌘1–9 index into it.
-    var listAgents: [Agent] { SpaceGrouping.listOrder(listedAgents) }
-
-    /// Everyone in the island's list, where the space filter only narrows the collapsed row; the window has no
-    /// such row, so there it narrows the list.
-    var listedAgents: [Agent] {
-        windowed ? SpaceGrouping.islandAgents(store.agents, filter: spaceFilter) : store.agents
-    }
-
-    /// The list row to highlight: beside an open panel in the window, that agent even after the list reorders.
-    func isSelected(_ agent: Agent) -> Bool {
-        if windowed, case .panel(let address) = mode { return agent.address == address }
-        return agent.address == selectedAddress
-    }
+    var listAgents: [Agent] { SpaceGrouping.listOrder(store.agents) }
 
     /// Collapsed and nothing to show in full screen: the island steps aside (hotkeys still expand it).
     var hiddenByFullScreen: Bool { mode == .collapsed && collapsedAgents == nil }
@@ -282,11 +268,8 @@ final class IslandModel {
             && (onIsland ? !hiddenByFullScreen : windowOnScreen)
     }
 
-    /// Window and ornament style: some of it can be seen (not minimized, hidden or fully covered).
+    /// Ornament style: some of the atoll can be seen (not hidden or fully covered).
     var windowOnScreen = true
-
-    /// The panes are in the desktop window instead of the island.
-    var windowed: Bool { settings.displayStyle == .window }
 
     /// The island itself is showing. (The ornament's panes open and collapse like the island's, on a card.)
     var onIsland: Bool { settings.displayStyle == .island }
@@ -294,11 +277,9 @@ final class IslandModel {
     /// `settings.displayStyle` just changed: start over from the new style's resting state.
     func displayStyleChanged() {
         store.closePanel()
-        mode = restingMode
+        mode = .collapsed
         select(index: lastSelectedIndex)
     }
-
-    private var restingMode: Mode { windowed ? .list : .collapsed }
 
     func showsInCollapsedIsland(_ address: String) -> Bool {
         collapsedAgents?.contains { $0.address == address } ?? false
@@ -414,7 +395,6 @@ final class IslandModel {
         self.store = store
         self.settings = settings
         agentCLIs = AgentCLI.merged(custom: settings.customAgentCLIs)
-        mode = restingMode
     }
 
     var isExpanded: Bool { mode != .collapsed }
@@ -441,7 +421,7 @@ final class IslandModel {
     // MARK: Intents
 
     func toggleList() {
-        mode = mode == .collapsed ? .list : restingMode
+        mode = mode == .collapsed ? .list : .collapsed
         select(index: lastSelectedIndex)
     }
 
@@ -491,10 +471,10 @@ final class IslandModel {
     /// What the form just sent; recorded as a recent launch once the store says it went out.
     var pendingLaunchRecipe: LaunchRecipe?
 
-    /// Back to the collapsed island, or to the list alone in the window.
+    /// Back to the collapsed island.
     func collapse() {
         store.closePanel()
-        mode = restingMode
+        mode = .collapsed
     }
 
     /// Esc: panel / Today → list → collapsed (launch form → collapsed).

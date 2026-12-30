@@ -1,7 +1,7 @@
 import AppKit
 import AtollCore
 
-/// PROTOTYPE (demo mode only): who gets an islet of their own. Sub-agents at rest go back to the islet of whoever
+/// Who gets an islet of their own. Sub-agents at rest go back to the islet of whoever
 /// started them and are only counted there; the others are joined to it by a bridge.
 struct OrnamentCrew: Equatable {
     var shown: [Agent]

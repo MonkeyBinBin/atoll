@@ -1,7 +1,7 @@
 import AtollCore
 import Foundation
 
-/// PROTOTYPE (demo mode only): what travels between the islets. A message is a paper boat from sender to receiver;
+/// What travels between the islets. A message is a paper boat from sender to receiver;
 /// a finished sub-agent sends a lantern home over its bridge. Whoever it reaches hops.
 struct OrnamentEffect {
     enum Kind { case boat, lantern }

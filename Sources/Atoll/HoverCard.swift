@@ -79,7 +79,11 @@ struct HoverCardView: View {
                 NoOutputLabel(since: agent.noOutputSince, now: now)
             }
             .font(.system(size: 11))
-            .foregroundStyle(agent.state.color)
+            // On the floating atoll's paper the state colors are too light for text: they go behind it.
+            .foregroundStyle(PaneBox.pixel ? PixelInk.outline : agent.state.color)
+            .padding(.horizontal, PaneBox.pixel ? 5 : 0)
+            .padding(.vertical, PaneBox.pixel ? 2 : 0)
+            .background(PaneBox().fill(PaneBox.pixel ? agent.state.color : .clear))
             if let message = agent.lastWords {
                 Text(message)
                     .font(.system(size: 11))
@@ -119,7 +123,7 @@ struct HoverCardView: View {
                 Text("Click to open")
             }
             .font(.system(size: 10))
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(PaneBox.pixel ? AnyShapeStyle(.secondary) : AnyShapeStyle(.tertiary))
         }
         .padding(10)
         .frame(width: HoverCardController.width, alignment: .leading)

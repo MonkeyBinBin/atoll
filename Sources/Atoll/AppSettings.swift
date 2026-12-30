@@ -41,8 +41,8 @@ struct HotKey: Codable, Equatable {
 
 /// How Atoll shows its agents: the island at the top of the screen, or a regular desktop window.
 enum DisplayStyle: String, CaseIterable {
-    case island, window
-    /// PROTOTYPE, offered in demo mode only: a frameless atoll floating on the desktop.
+    case island
+    /// A frameless atoll floating on the desktop.
     case ornament
 }
 
@@ -173,7 +173,9 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults === UserDefaults.standard { Self.migrateLegacySettings(into: defaults) }
-        displayStyle = defaults.string(forKey: "displayStyle").flatMap(DisplayStyle.init(rawValue:)) ?? .island
+        // "window": the two-pane window that the floating atoll replaced.
+        let style = defaults.string(forKey: "displayStyle")
+        displayStyle = style == "window" ? .ornament : style.flatMap(DisplayStyle.init(rawValue:)) ?? .island
         ornamentScale = min(max(defaults.object(forKey: "ornamentScale") as? Int ?? 3, 2), 4)
         ornamentOnTop = defaults.bool(forKey: "ornamentOnTop")
         ornamentPosition = (defaults.array(forKey: "ornamentPosition") as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }

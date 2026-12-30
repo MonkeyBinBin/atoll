@@ -21,3 +21,4 @@
   - Window 模式沒有對話泡泡、hover card 與 Decorations
   - activation policy 在執行中切換（`.accessory`／`.regular`），`LSUIElement` 不變
 - 2026-12-30（agent）：清單選取原本記 index，清單自動重排後 `⌘Y`／`⌘N` 可能回應到換進該列的另一個 agent（Island 原有，Window 的清單長時間開著更容易發生）。改記 agent 位址；選取的 agent 離開清單後不選任何列，按方向鍵才重新選取
+- 2026-12-30（agent）：Window 由浮動環礁取代並移除，見 #69
