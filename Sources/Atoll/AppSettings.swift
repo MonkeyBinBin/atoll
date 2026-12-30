@@ -39,12 +39,33 @@ struct HotKey: Codable, Equatable {
     }
 }
 
+/// How Atoll shows its agents: the island at the top of the screen, or a regular desktop window.
+enum DisplayStyle: String, CaseIterable {
+    case island
+    /// A frameless atoll floating on the desktop.
+    case ornament
+}
+
 /// User preferences, persisted in UserDefaults.
 @MainActor
 @Observable
 final class AppSettings {
     private let defaults: UserDefaults
 
+    var displayStyle: DisplayStyle {
+        didSet {
+            defaults.set(displayStyle.rawValue, forKey: "displayStyle")
+            if displayStyle != oldValue { onDisplayStyleChanged?() }
+        }
+    }
+    @ObservationIgnored var onDisplayStyleChanged: (() -> Void)?
+    /// The ornament's points per art pixel (2 / 3 / 4), whether it stays above other windows, and its bottom center.
+    var ornamentScale: Int { didSet { defaults.set(ornamentScale, forKey: "ornamentScale") } }
+    var ornamentOnTop: Bool { didSet { defaults.set(ornamentOnTop, forKey: "ornamentOnTop") } }
+    var ornamentPosition: CGPoint? { didSet { defaults.set(ornamentPosition.map { [$0.x, $0.y] }, forKey: "ornamentPosition") } }
+    /// The old computer's frame, as the user left it.
+    var computerFrame: CGRect? { didSet { defaults.set(computerFrame.map { [$0.minX, $0.minY, $0.width, $0.height] }, forKey: "computerFrame") } }
+    /// The island, or the window in window style, is open.
     var islandVisible: Bool { didSet { defaults.set(islandVisible, forKey: "islandVisible") } }
     var showUnreportedTerminals: Bool { didSet { defaults.set(showUnreportedTerminals, forKey: "showUnreportedTerminals") } }
     var animationsEnabled: Bool { didSet { defaults.set(animationsEnabled, forKey: "animationsEnabled") } }
@@ -152,6 +173,13 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults === UserDefaults.standard { Self.migrateLegacySettings(into: defaults) }
+        // "window": the two-pane window that the floating atoll replaced.
+        let style = defaults.string(forKey: "displayStyle")
+        displayStyle = style == "window" ? .ornament : style.flatMap(DisplayStyle.init(rawValue:)) ?? .island
+        ornamentScale = min(max(defaults.object(forKey: "ornamentScale") as? Int ?? 3, 2), 4)
+        ornamentOnTop = defaults.bool(forKey: "ornamentOnTop")
+        ornamentPosition = (defaults.array(forKey: "ornamentPosition") as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
+        computerFrame = (defaults.array(forKey: "computerFrame") as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
         islandVisible = defaults.object(forKey: "islandVisible") as? Bool ?? true
         showUnreportedTerminals = defaults.bool(forKey: "showUnreportedTerminals")
         animationsEnabled = defaults.object(forKey: "animationsEnabled") as? Bool ?? true

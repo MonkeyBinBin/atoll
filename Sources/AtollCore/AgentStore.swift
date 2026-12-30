@@ -163,6 +163,13 @@ public final class AgentStore {
     /// Called for every state change of a visible agent caused by a live core event.
     public var onTransition: ((_ agent: Agent, _ from: AgentState?) -> Void)?
 
+    /// One agent's message started another's turn (addresses, as their transcripts name them). Transcripts are only
+    /// looked at for this while it is set.
+    public var onMessage: (@MainActor (_ from: String, _ to: String) -> Void)? {
+        get { messages.onMessage }
+        set { messages.onMessage = newValue }
+    }
+
     /// How long an agent may sit in Needs you before one reminder; nil = never remind.
     public var reminderDelay: TimeInterval? {
         didSet {
@@ -315,6 +322,7 @@ public final class AgentStore {
     @ObservationIgnored private let finals: FinalMessageTracker
     @ObservationIgnored private let reminders: WaitingReminderTracker
     @ObservationIgnored private let changes = TurnChangeTracker()
+    @ObservationIgnored private let messages: MessageTracker
     @ObservationIgnored private lazy var spaceTracker = SpaceTracker(
         client: client,
         scheduler: scheduler,
@@ -371,6 +379,7 @@ public final class AgentStore {
         previews = WaitingPreviewTracker(scheduler: scheduler, delay: timing.previewDelay, lines: timing.previewLines)
         finals = FinalMessageTracker(scheduler: scheduler, delay: timing.previewDelay, lines: timing.previewLines)
         reminders = WaitingReminderTracker(scheduler: scheduler)
+        messages = MessageTracker(scheduler: scheduler)
         for source in sources { sourceStatus[source] = SourceStatus() }
         wireTrackers()
     }
@@ -389,6 +398,11 @@ public final class AgentStore {
         finals.read = read
         finals.currentState = { [weak self] address in self?.agent(address)?.state }
         finals.onChange = { [weak self] in self?.rebuild() }
+        messages.read = { [weak self] address, since in
+            guard let self, let agent = self.agent(address) else { return [] }
+            return await self.transcripts.prompts(tool: agent.tool, hint: agent.session, cwd: agent.projectPath,
+                                                  locator: self.transcriptLocator, since: since)
+        }
         reminders.isStillWaiting = { [weak self] address, episode in
             guard let agent = self?.agent(address) else { return false }
             return agent.state.isNeedsYou && agent.waitingSince == episode
@@ -681,6 +695,7 @@ public final class AgentStore {
             sendQueuedIfFinished(after, from: from)
             changes.track(after, from: from)
             finals.track(after, from: from)
+            messages.track(after, from: from)
             trackTimeline(after, from: from)
         }
         if refreshOutput, panel?.address == address {
@@ -785,6 +800,7 @@ public final class AgentStore {
         drop(runtimes.keys) { runtimes.removeValue(forKey: $0)?.tearDown() }
         drop(previews.addresses) { previews.remove($0) }
         drop(finals.addresses) { finals.remove($0) }
+        drop(messages.addresses) { messages.remove($0) }
         drop(reminders.addresses) { reminders.remove($0) }
         drop(changes.addresses) { changes.remove($0) }
         drop(sendStates.keys) { sendStates[$0] = nil }

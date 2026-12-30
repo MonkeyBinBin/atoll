@@ -77,7 +77,7 @@ final class SpeechBubbleController {
     func reposition() { update() }
 
     private var suppressed: Bool {
-        !settings.speechBubbles || !settings.islandVisible || model.isExpanded || model.hiddenByFullScreen
+        !model.onIsland || !settings.speechBubbles || !settings.islandVisible || model.isExpanded || model.hiddenByFullScreen
     }
 
     private func enqueue(_ bubble: AgentBubble) {

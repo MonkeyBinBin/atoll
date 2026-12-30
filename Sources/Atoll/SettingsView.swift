@@ -52,23 +52,46 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Island") {
-                Toggle("Show island", isOn: $settings.islandVisible)
-                Picker("Screen", selection: $settings.displayID) {
-                    Text("Automatic (built-in display)").tag(UInt32(0))
-                    Text("Follow mouse").tag(AppSettings.followMouseDisplay)
-                    ForEach(screens, id: \.id) { screen in
-                        Text(screen.name).tag(screen.id)
+            let floating = settings.displayStyle == .ornament
+            Section("Display") {
+                Picker("Show Atoll as", selection: $settings.displayStyle) {
+                    Text("Island").tag(DisplayStyle.island)
+                    Text("Floating atoll").tag(DisplayStyle.ornament)
+                }
+                .pickerStyle(.segmented)
+                Text(floating
+                     ? "An atoll on the desktop, one islet per agent. It comes to the front when an agent needs you. Drag to move it, right-click for its menu."
+                     : "The dynamic island at the top of the screen.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(floating ? "Floating atoll" : "Island") {
+                Toggle(floating ? "Show atoll" : "Show island", isOn: $settings.islandVisible)
+                if floating {
+                    Picker("Size", selection: $settings.ornamentScale) {
+                        Text("Small").tag(2)
+                        Text("Medium").tag(3)
+                        Text("Large").tag(4)
                     }
+                    Toggle("Always on top", isOn: $settings.ornamentOnTop)
+                } else {
+                    Picker("Screen", selection: $settings.displayID) {
+                        Text("Automatic (built-in display)").tag(UInt32(0))
+                        Text("Follow mouse").tag(AppSettings.followMouseDisplay)
+                        ForEach(screens, id: \.id) { screen in
+                            Text(screen.name).tag(screen.id)
+                        }
+                    }
+                    Picker("In full screen", selection: $settings.fullScreenMode) {
+                        Text("Show all").tag(FullScreenMode.showAll)
+                        Text("Attention only").tag(FullScreenMode.attentionOnly)
+                        Text("Hide").tag(FullScreenMode.hide)
+                    }
+                    Toggle("Decorations", isOn: $settings.decorations)
                 }
-                Picker("In full screen", selection: $settings.fullScreenMode) {
-                    Text("Show all").tag(FullScreenMode.showAll)
-                    Text("Attention only").tag(FullScreenMode.attentionOnly)
-                    Text("Hide").tag(FullScreenMode.hide)
-                }
-                Toggle("Animations", isOn: $settings.animationsEnabled)
-                Toggle("Decorations", isOn: $settings.decorations)
                 Toggle("Speech bubbles", isOn: $settings.speechBubbles)
+                Toggle("Animations", isOn: $settings.animationsEnabled)
                 Toggle("Auto-advance to next waiting agent", isOn: $settings.autoAdvance)
                 Toggle("Change summary when a turn finishes (git)", isOn: $settings.changeSummary)
                 Toggle("Warn when agents share a working tree (git)", isOn: $settings.sharedTreeWarning)
@@ -144,7 +167,7 @@ struct SettingsView: View {
                 Stepper(value: $settings.outputFontSize, in: AppSettings.fontSizeRange, step: 1) {
                     LabeledContent("Size", value: "\(Int(settings.outputFontSize)) pt")
                 }
-                Toggle("Large panel", isOn: $settings.largePanel)
+                if settings.displayStyle == .island { Toggle("Large panel", isOn: $settings.largePanel) }
                 Toggle("Messages only (Claude Code, Codex)", isOn: $settings.messagesOnly)
                 Text("Nerd Font icons need a Nerd Font installed; Automatic picks one when available.")
                     .font(.caption)

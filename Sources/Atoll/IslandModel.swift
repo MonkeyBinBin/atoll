@@ -141,7 +141,7 @@ struct IslandLayout: Equatable {
     }
 }
 
-/// UI navigation state for the island: collapsed row, list, panel or launch form.
+/// UI navigation state: the collapsed row (or the atoll alone), list, panel, launch form or Today.
 @MainActor
 @Observable
 final class IslandModel {
@@ -177,7 +177,23 @@ final class IslandModel {
             onModeChange?(mode)
         }
     }
-    var selection = 0
+    /// The selected list row, by agent: the list reorders on its own, and ⌘Y / ⌘N must never answer whoever
+    /// moved into the row. An agent that leaves the list leaves nothing selected until the user picks again.
+    private(set) var selectedAddress: String?
+    /// Where the selection was last put, to start from when the list opens or the selected agent is gone.
+    @ObservationIgnored private var lastSelectedIndex = 0
+
+    /// The selected agent's current row.
+    var selection: Int? {
+        guard let selectedAddress else { return nil }
+        return listAgents.firstIndex { $0.address == selectedAddress }
+    }
+
+    private func select(index: Int) {
+        let agents = listAgents
+        lastSelectedIndex = min(max(index, 0), max(agents.count - 1, 0))
+        selectedAddress = agents.indices.contains(lastSelectedIndex) ? agents[lastSelectedIndex].address : nil
+    }
     /// Expanded and pinned: clicks outside the island (other apps, our other windows) leave it open.
     /// Esc, the header and the hotkeys still close it.
     var pinned = false
@@ -248,7 +264,21 @@ final class IslandModel {
     /// Animations play only when enabled and the island is on screen; otherwise every view shows its
     /// still frame, so idle ticks stop costing CPU.
     var animating: Bool {
-        settings.animationsEnabled && settings.islandVisible && !screenAway && !hiddenByFullScreen
+        settings.animationsEnabled && settings.islandVisible && !screenAway
+            && (onIsland ? !hiddenByFullScreen : windowOnScreen)
+    }
+
+    /// Ornament style: some of the atoll can be seen (not hidden or fully covered).
+    var windowOnScreen = true
+
+    /// The island itself is showing. (The ornament's panes open and collapse like the island's, on a card.)
+    var onIsland: Bool { settings.displayStyle == .island }
+
+    /// `settings.displayStyle` just changed: start over from the new style's resting state.
+    func displayStyleChanged() {
+        store.closePanel()
+        mode = .collapsed
+        select(index: lastSelectedIndex)
     }
 
     func showsInCollapsedIsland(_ address: String) -> Bool {
@@ -392,16 +422,16 @@ final class IslandModel {
 
     func toggleList() {
         mode = mode == .collapsed ? .list : .collapsed
-        clampSelection()
+        select(index: lastSelectedIndex)
     }
 
     func showList() {
         mode = .list
-        clampSelection()
+        select(index: lastSelectedIndex)
     }
 
     func openPanel(_ address: String) {
-        if let index = listAgents.firstIndex(where: { $0.address == address }) { selection = index }
+        if let index = listAgents.firstIndex(where: { $0.address == address }) { select(index: index) }
         mode = .panel(address)
         store.openPanel(address)
     }
@@ -441,6 +471,7 @@ final class IslandModel {
     /// What the form just sent; recorded as a recent launch once the store says it went out.
     var pendingLaunchRecipe: LaunchRecipe?
 
+    /// Back to the collapsed island.
     func collapse() {
         store.closePanel()
         mode = .collapsed
@@ -459,7 +490,7 @@ final class IslandModel {
             mode = .list
         case .today:
             mode = .list
-            clampSelection()
+            if selection == nil { select(index: lastSelectedIndex) }
         case .list, .launch:
             collapse()
         case .collapsed:
@@ -468,23 +499,19 @@ final class IslandModel {
     }
 
     func moveSelection(_ delta: Int) {
-        let agents = listAgents
-        guard !agents.isEmpty else { return }
-        selection = min(max(selection + delta, 0), agents.count - 1)
+        // The selected agent is gone: the first press picks the row it was in.
+        select(index: selection.map { $0 + delta } ?? lastSelectedIndex)
     }
 
     func openSelected() {
-        let agents = listAgents
-        guard agents.indices.contains(selection) else { return }
-        openPanel(agents[selection].address)
+        guard selection != nil, let selectedAddress else { return }
+        openPanel(selectedAddress)
     }
 
     /// ⌘Y / ⌘N on the selected row: answer its permission dialog without opening the panel.
     func respondToSelected(_ choice: ListAnswer) {
-        let agents = listAgents
-        guard mode == .list, agents.indices.contains(selection) else { return }
-        let agent = agents[selection]
-        guard agent.permissionChoices != nil else { return }
+        guard mode == .list, let agent = listAgents.first(where: { $0.address == selectedAddress }),
+              agent.permissionChoices != nil else { return }
         store.respond(choice, to: agent.address, episode: agent.waitingSince)
     }
 
@@ -493,7 +520,6 @@ final class IslandModel {
         let index = number - 1
         let agents = listAgents
         guard agents.indices.contains(index) else { return }
-        selection = index
         openPanel(agents[index].address)
     }
 
@@ -526,16 +552,11 @@ final class IslandModel {
         openPanel(agent.address)
     }
 
-    private func clampSelection() {
-        selection = min(max(selection, 0), max(store.agents.count - 1, 0))
-    }
-
     /// Keep the panel valid if its agent disappears.
     func validate() {
         if case .panel(let address) = mode, store.agent(address) == nil {
             store.closePanel()
             mode = .list
         }
-        clampSelection()
     }
 }

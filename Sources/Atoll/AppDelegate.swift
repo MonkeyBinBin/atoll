@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: AgentStore!
     private var model: IslandModel!
     private var island: IslandController!
+    /// Only in ornament style.
+    private var ornament: OrnamentController?
     private var menuBar: MenuBarController!
     private var notifier: Notifier!
     private var settingsWindow: NSWindow?
@@ -51,8 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                     openSettings: { [weak self] in self?.showSettings() },
                                     openToday: { [weak self] in self?.showToday() })
         notifier = Notifier(settings: settings, store: store) { [weak self] address, draft in
-            self?.settings.islandVisible = true
             if let draft { self?.model.draftPrefill[address] = draft }
+            self?.settings.islandVisible = true
             self?.model.openPanel(address)
         }
         store.onTransition = { [weak self] agent, from in
@@ -106,7 +108,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model.pendingLaunchRecipe = nil
             if succeeded { self.settings.recordLaunch(recipe) }
         }
-        island.debugHook?.onOther = { [weak self] parts, dir in self?.notifier.debugCommand(parts, dir: dir) }
+        island.debugHook?.onOther = { [weak self] parts, dir in
+            // `boat t1 t2`, `lantern t6 t1`, `terminal`
+            if parts.count > 2, let kind: OrnamentEffect.Kind = ["boat": .boat, "lantern": .lantern][parts[0]] {
+                self?.ornament?.send(kind, from: parts[1], to: parts[2])
+            } else if parts.first == "terminal" {
+                self?.ornament?.showTerminal()
+            } else {
+                self?.notifier.debugCommand(parts, dir: dir)
+            }
+        }
         store.onNotifyWhenDone = { [weak self] agent in self?.notifier.notifyWhenDone(agent) }
         store.onQueuedSent = { [weak self] agent in self?.island.handleQueuedSent(agent) }
         store.onQueuedFailed = { [weak self] address, text in self?.model.draftPrefill[address] = text }
@@ -115,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.onReminder = { [weak self] agent, waited in
             self?.notifier.remind(agent, waited: waited)
             self?.island.handleReminder(agent)
+            self?.ornament?.remind(agent)
         }
 
         watchHerdrApp()
@@ -141,7 +153,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         trackChanges { [weak self] in self?.applySettings() }
         trackChanges { [weak self] in self?.validateModel() }
+        settings.onDisplayStyleChanged = { [weak self] in
+            guard let self else { return }
+            model.displayStyleChanged()
+            // Shown in the new style even if the old one was hidden.
+            settings.islandVisible = true
+            // After the Settings picker or menu that changed it is done with its event.
+            DispatchQueue.main.async { [weak self] in self?.applyDisplayStyle() }
+        }
+        if !model.onIsland { applyDisplayStyle() }
         store.start()
+    }
+
+    /// Swaps the island for the floating atoll, or back. (The island's own window hides itself.)
+    private func applyDisplayStyle() {
+        let floating = settings.displayStyle == .ornament
+        guard floating != (ornament != nil) else { return }
+        if floating {
+            let controller = OrnamentController(model: model, settings: settings, client: client)
+            ornament = controller
+            store.onMessage = { [weak controller] from, to in controller?.send(.boat, from: from, to: to) }
+            island.debugHook?.panel = controller.window
+        } else {
+            store.onMessage = nil
+            ornament?.tearDown()
+            ornament = nil
+            island.restoreDebugTarget()
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -200,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.herdrAppRunning = DemoMode.isOn || !NSRunningApplication.runningApplications(withBundleIdentifier: Self.herdrBundleID).isEmpty
     }
 
-    private func showSettings() {
+    @objc private func showSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
@@ -219,7 +257,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.post(name: .atollSettingsShown, object: nil)
     }
 
-    /// Today's finished turns: an island pane, like the list and the launch form.
+    /// Today's finished turns: a pane, like the list and the launch form.
     private func showToday() {
         settings.islandVisible = true
         model.openToday()

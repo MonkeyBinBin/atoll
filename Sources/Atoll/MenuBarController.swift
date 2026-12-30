@@ -1,7 +1,8 @@
 import AppKit
 import AtollCore
 
-/// Menu bar icon: waiting-count badge, Show/Hide Island, Today…, Settings…, Quit. Nothing else.
+/// Menu bar icon: waiting-count badge, Show/Hide Island (or Atoll), Switch to Floating Atoll / Island, Today…,
+/// Settings…, Quit. Nothing else.
 @MainActor
 final class MenuBarController: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -9,6 +10,7 @@ final class MenuBarController: NSObject, NSMenuDelegate {
     private let settings: AppSettings
     private let openSettings: () -> Void
     private let openToday: () -> Void
+    private let styleItem = NSMenuItem(title: "Switch to Floating Atoll", action: #selector(switchStyle), keyEquivalent: "")
     private let toggleItem = NSMenuItem(title: "Hide Island", action: #selector(toggleIsland), keyEquivalent: "")
 
     init(store: AgentStore, settings: AppSettings, openSettings: @escaping () -> Void, openToday: @escaping () -> Void) {
@@ -21,6 +23,8 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         toggleItem.target = self
         menu.addItem(toggleItem)
+        styleItem.target = self
+        menu.addItem(styleItem)
         let todayItem = NSMenuItem(title: "Today…", action: #selector(showToday), keyEquivalent: "")
         todayItem.target = self
         menu.addItem(todayItem)
@@ -46,11 +50,21 @@ final class MenuBarController: NSObject, NSMenuDelegate {
         button.imagePosition = .imageLeading
         button.title = waiting > 0 ? " \(waiting)" : ""
         button.toolTip = offline ? "Herdr offline" : (waiting > 0 ? "\(waiting) agent(s) need you" : "Atoll")
-        toggleItem.title = settings.islandVisible ? "Hide Island" : "Show Island"
+        updateTitles()
     }
 
     func menuWillOpen(_ menu: NSMenu) {
-        toggleItem.title = settings.islandVisible ? "Hide Island" : "Show Island"
+        updateTitles()
+    }
+
+    private func updateTitles() {
+        let floating = settings.displayStyle == .ornament
+        toggleItem.title = (settings.islandVisible ? "Hide " : "Show ") + (floating ? "Atoll" : "Island")
+        styleItem.title = floating ? "Switch to Island" : "Switch to Floating Atoll"
+    }
+
+    @objc private func switchStyle() {
+        settings.displayStyle = settings.displayStyle == .ornament ? .island : .ornament
     }
 
     @objc private func toggleIsland() {

@@ -12,10 +12,27 @@ enum DemoMode {
     static let api = home + "/Projects/api-server"
     static let scripts = home + "/Projects/scripts"
 
+    /// `ATOLL_DEMO_CREW=n`: that many more agents than in the screenshots, sub-agents among them (floating atoll).
+    static let crew = (0..<min(ProcessInfo.processInfo.environment["ATOLL_DEMO_CREW"].flatMap { Int($0) } ?? 0, 40)).map { "t\($0 + 6)" }
+    /// The crew's t6, t7 were started by t1, t8 by t2; of the later ones every third is a sub-agent too.
+    static func parent(_ address: String) -> String? {
+        switch address {
+        case "t6", "t7": "t1"
+        case "t8": "t2"
+        case "t11", "t14": "t9"
+        case "t17", "t20": "t10"
+        default: nil
+        }
+    }
+
     static let spaces = [
-        HerdrSpace(id: "spdemoweb", name: "web-app", terminals: ["t1", "t3"]),
-        HerdrSpace(id: "spdemoapi", name: "api-server", terminals: ["t2", "t4"]),
+        HerdrSpace(id: "spdemoweb", name: "web-app", terminals: ["t1", "t3"] + crew.filter { inWeb($0) }),
+        HerdrSpace(id: "spdemoapi", name: "api-server", terminals: ["t2", "t4"] + crew.filter { !inWeb($0) }),
     ]
+    private static func inWeb(_ address: String) -> Bool {
+        let root = parent(address) ?? address
+        return root == "t1" || (root != "t2" && (Int(root.dropFirst()) ?? 0).isMultiple(of: 2))
+    }
 }
 
 final class DemoClient: HerdrClient, Sendable {
@@ -31,14 +48,17 @@ final class DemoClient: HerdrClient, Sendable {
             Self.term("t3", Self.status("working", "claude-code"), DemoMode.webApp + "/../web-app.worktrees/checkout-form", name: "checkout-form"),
             Self.term("t4", Self.status("working", "claude-code"), DemoMode.api),
             Self.term("t5", Self.status("working", "codex"), DemoMode.scripts),
-        ]))
+        ] + DemoMode.crew.map { address in
+            Self.term(address, address == "t8" ? Self.status("idle", "codex") : Self.status("working", address.hasSuffix("7") ? "codex" : "claude-code"),
+                      DemoMode.webApp, name: ["t6": "tests", "t7": "reviewer", "t8": "docs"][address])
+        }))
         // Turns end one after another, so the timeline, summaries and last words fill in.
         let script: [(Double, String, CoreStatus)] = [
             (0.8, "t5", Self.status("idle", "codex", msg: "Renamed the backup script and added a --dry-run flag.")),
             (1.6, "t4", Self.status("done", "claude-code", msg: "Added cursor pagination to GET /orders; the old offset param still works.")),
             (2.4, "t3", Self.status("done", "claude-code", msg: "Checkout form validation is done — all 42 tests pass.")),
             (3.2, "t1", Self.status("blocked", "claude-code", kind: "permission")),
-        ]
+        ] + (DemoMode.crew.contains("t7") ? [(5, "t6", Self.status("blocked", "claude-code", kind: "question")), (9, "t7", Self.status("done", "codex", msg: "No blocking issues in the cart change."))] : [])
         // herdr-core beats every 15 s; without it the island would go grey after `staleAfter`.
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -83,7 +103,7 @@ final class DemoClient: HerdrClient, Sendable {
     private static func term(_ address: String, _ status: CoreStatus, _ cwd: String, name: String? = nil) -> TerminalInfo {
         let path = (cwd as NSString).standardizingPath
         return TerminalInfo(address: address, name: name, argv: [status.app ?? "claude"], cwd: path,
-                            status: status, statusMs: UInt64((Date().timeIntervalSince1970 - 180) * 1000), reported: true, turn: 3)
+                            status: status, statusMs: UInt64((Date().timeIntervalSince1970 - 180) * 1000), reported: true, turn: 3, parent: DemoMode.parent(address))
     }
 }
 
@@ -162,6 +182,7 @@ enum DemoScreens {
         case "t1": claudePermission
         case "t3": claudeDone
         case "t2": codexWorking
+        case "t6": claudeQuestion
         default: "⏺ Done."
         }
     }
@@ -190,6 +211,25 @@ enum DemoScreens {
         "   3. No",
         "",
         " Esc to cancel · Tab to amend",
+    ].joined(separator: "\n")
+
+    static let claudeQuestion = [
+        "⏺ The cart tests need a database.",
+        "",
+        rule,
+        " ☐ Test database",
+        "",
+        "Which database should the cart tests run against?",
+        "",
+        "❯ 1. SQLite in memory",
+        "     Fast, but a few queries behave differently",
+        "  2. Postgres in Docker",
+        "     Same as production, about 20 s slower",
+        "  3. Type something.",
+        rule,
+        "  4. Chat about this",
+        "",
+        "Enter to select · ↑/↓ to navigate · Esc to cancel",
     ].joined(separator: "\n")
 
     static let claudeDone = [

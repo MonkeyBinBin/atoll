@@ -140,6 +140,31 @@ public actor TranscriptReader {
         return read(address: address, url: url, format: tool == .codex ? .codex : .claudeCode)
     }
 
+    /// The prompts an agent got since `since`, oldest first, from the end of its transcript. Keeps nothing: it is
+    /// for a look at how a turn began, not for following the file.
+    func prompts(tool: AgentTool, hint: SessionHint, cwd: String, locator: TranscriptLocator, since: Date) -> [ReceivedPrompt] {
+        let found = locator.locate(tool: tool, hint: hint, cwd: cwd) { [self] id in self.lookUp(tool: tool, id: id, cwd: cwd, locator: locator) }
+        guard let url = found, let handle = try? FileHandle(forReadingFrom: url) else { return [] }
+        defer { try? handle.close() }
+        guard let size = try? handle.seekToEnd() else { return [] }
+        try? handle.seek(toOffset: size - min(size, Self.promptWindow))
+        let data = (try? handle.readToEnd()) ?? Data()
+        // A line cut off by the window isn't JSON, so it reads as nothing.
+        return data.split(separator: UInt8(ascii: "\n")).flatMap { line -> [ReceivedPrompt] in
+            guard line.range(of: Data("\"user\"".utf8)) != nil, let at = Self.timestamp(Data(line)), at >= since else { return [] }
+            return TranscriptParser.entries(line: Data(line), format: tool == .codex ? .codex : .claudeCode)
+                .filter { $0.kind == .user }.map { ReceivedPrompt(from: $0.from, at: at) }
+        }
+    }
+
+    private static let promptWindow: UInt64 = 256 << 10
+
+    /// When a row was written (both layouts carry it at the top level).
+    private static func timestamp(_ line: Data) -> Date? {
+        guard let row = try? JSONSerialization.jsonObject(with: line) as? [String: Any], let text = row["timestamp"] as? String else { return nil }
+        return (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
+    }
+
     private func lookUp(tool: AgentTool, id: String, cwd: String, locator: TranscriptLocator) -> URL? {
         let key = "\(tool)|\(id)"
         if let cached = located[key] {

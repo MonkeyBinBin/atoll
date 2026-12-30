@@ -44,12 +44,10 @@ struct AgentListView: View {
                             .padding(8)
                         }
                     }
-                    .frame(maxHeight: 420)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: model.selection) { _, index in
-                        let agents = model.listAgents
-                        guard agents.indices.contains(index) else { return }
-                        withAnimation { proxy.scrollTo(agents[index].id) }
+                    .paneScroll()
+                    .onChange(of: model.selectedAddress) { _, address in
+                        guard let agent = model.listAgents.first(where: { $0.address == address }) else { return }
+                        withAnimation { proxy.scrollTo(agent.id) }
                     }
                 }
             }
@@ -75,6 +73,8 @@ struct AgentListView: View {
                      : "↑↓ select · ↩ open · ⌘1–9 jump · esc close")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
                 PinButton(model: model)
             }
             .padding(.horizontal, 12)
@@ -88,15 +88,16 @@ struct AgentListView: View {
     private func card(_ agent: Agent, index: Int, now: Date, nested: Bool) -> some View {
         Group {
             if nested {
-                SubAgentRow(agent: agent, store: model.store, index: index, selected: index == model.selection, now: now)
+                SubAgentRow(agent: agent, store: model.store, index: index, selected: agent.address == model.selectedAddress, now: now)
             } else {
                 AgentCard(
                     agent: agent,
                     store: model.store,
                     index: index,
-                    selected: index == model.selection,
+                    selected: agent.address == model.selectedAddress,
                     now: now,
                     animate: model.animating,
+                    answerKeys: model.mode == .list,
                     onLaunchWorktree: { model.openLaunchInWorktree(for: agent) }
                 )
             }
@@ -113,6 +114,7 @@ struct SpaceFilterBar: View {
 
     var body: some View {
         let selected = model.spaceFilter
+        let place = " in the collapsed island"
         HStack(spacing: 6) {
             Text("Island")
                 .font(.caption2)
@@ -128,13 +130,13 @@ struct SpaceFilterBar: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.white.opacity(filter == selected ? 0.18 : 0.05)))
+                                .background(PaneBox().fill(Color.white.opacity(filter == selected ? 0.18 : 0.05)))
                                 .foregroundStyle(filter == selected ? .primary : .secondary)
                         }
                         .buttonStyle(.plain)
                         .help(filter == .all
-                              ? "Show every agent in the collapsed island"
-                              : "Show only \(name) in the collapsed island; agents elsewhere that need you still show")
+                              ? "Show every agent\(place)"
+                              : "Show only \(name)\(place); agents elsewhere that need you still show")
                     }
                 }
             }
@@ -209,7 +211,7 @@ struct SubAgentRow: View {
                     .font(.system(size: 10, weight: .bold))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(PixelPalette.waiting.color))
+                    .background(PaneBox().fill(PixelPalette.waiting.color))
                     .foregroundStyle(.black)
             }
             Text(needsYou ? duration : "\(agent.state.label) · \(duration)")
@@ -233,12 +235,12 @@ struct SubAgentRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(selected ? Color.white.opacity(0.12)
                       : needsYou ? PixelPalette.waiting.color.opacity(0.12) : Color.white.opacity(0.03))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .strokeBorder(selected ? Color.white.opacity(0.25) : .clear)
         )
         .padding(.leading, Self.indent)
@@ -262,6 +264,8 @@ struct AgentCard: View {
     let selected: Bool
     let now: Date
     let animate: Bool
+    /// ⌘Y / ⌘N answer the selected row: not while the window shows a pane beside the list.
+    var answerKeys = true
     var onLaunchWorktree: (() -> Void)?
 
     var body: some View {
@@ -278,7 +282,7 @@ struct AgentCard: View {
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(PixelPalette.waiting.color))
+                            .background(PaneBox().fill(PixelPalette.waiting.color))
                             .foregroundStyle(.black)
                     }
                     Spacer(minLength: 4)
@@ -318,7 +322,7 @@ struct AgentCard: View {
                     WaitingPreviewLabel(preview: preview, lineLimit: agent.permissionChoices == nil ? 1 : 2)
                 }
                 if agent.permissionChoices != nil {
-                    PermissionButtons(agent: agent, store: store, selected: selected)
+                    PermissionButtons(agent: agent, store: store, selected: selected && answerKeys)
                 } else if let choices = agent.questionChoices {
                     QuestionButtons(agent: agent, choices: choices, store: store)
                 } else if let response = store.listAnswers[agent.address] {
@@ -342,11 +346,11 @@ struct AgentCard: View {
         }
         .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            PaneBox(cornerRadius: 10)
                 .fill(selected ? Color.white.opacity(0.12) : Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            PaneBox(cornerRadius: 10)
                 .strokeBorder(selected ? Color.white.opacity(0.25) : .clear)
         )
         .opacity(agent.state == .exited ? 0.6 : 1)
@@ -383,7 +387,7 @@ struct SharedTreeLabel: View {
             VStack(alignment: .leading, spacing: 2) {
                 Label("Shares working tree with \(names.joined(separator: ", "))", systemImage: "arrow.triangle.branch")
                     .font(.system(size: 11))
-                    .foregroundStyle(PixelPalette.waiting.color)
+                    .foregroundStyle(Color.paneWarning)
                     .lineLimit(lineLimit)
                     .help("Several active agents in \(Format.abbreviatePath(agent.projectPath))'s git working tree can overwrite or commit each other's changes. Separate worktrees avoid that.")
                 if let onLaunchWorktree, store.worktreeCreator != nil {
@@ -439,12 +443,12 @@ struct PermissionButtons: View {
             HStack(spacing: 4) {
                 Text(choice.label)
                 if selected {
-                    Text(shortcut).foregroundStyle(.secondary)
+                    Text(shortcut).opacity(0.6)
                 }
             }
             .font(.system(size: 11, weight: .semibold))
         }
-        .buttonStyle(.bordered)
+        .paneButton(choice == .allow ? .go : .stop, bordered: true)
         .controlSize(.small)
         .tint(choice == .allow ? PixelPalette.done.color : PixelPalette.error.color)
         .disabled(disabled)
@@ -478,9 +482,9 @@ struct QuestionButtons: View {
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(tint.opacity(0.16)))
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
-                    .contentShape(Capsule())
+                    .background(PaneBox().fill(tint.opacity(0.16)))
+                    .overlay(PaneBox().strokeBorder(tint.opacity(0.35), lineWidth: 1))
+                    .contentShape(PaneBox())
                 }
                 .buttonStyle(.plain)
                 .disabled(sending)
@@ -552,7 +556,7 @@ struct QueuedBadge: View {
 
 extension QueuedMessage.Status {
     var symbol: String { self == .held ? "pause.circle.fill" : "clock.arrow.circlepath" }
-    var color: Color { self == .held ? PixelPalette.error.color : PixelPalette.waiting.color }
+    var color: Color { self == .held ? PixelPalette.error.color : Color.paneWarning }
     var title: String {
         switch self {
         case .waiting: "Queued · sends when this turn ends"
@@ -574,6 +578,18 @@ struct NoOutputLabel: View {
                 .lineLimit(1)
                 .help("The screen hasn't changed since \(Format.clockSeconds.string(from: since)).")
         }
+    }
+}
+
+extension View {
+    /// A pane's scrolling content: hugs it up to 420pt.
+    func paneScroll() -> some View {
+        frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// A fixed height, or (nil) all the room there is.
+    func paneHeight(_ height: CGFloat?) -> some View {
+        frame(minHeight: height ?? 80, maxHeight: height ?? .infinity)
     }
 }
 

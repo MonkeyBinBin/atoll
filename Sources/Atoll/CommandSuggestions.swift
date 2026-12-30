@@ -93,6 +93,7 @@ private struct CommandCompletionModifier: ViewModifier {
 struct CommandSuggestionList: View {
     let completion: CommandCompletion
     let onPick: (SlashCommand) -> Void
+    @Environment(\.colorScheme) private var colorScheme
 
     static let rowHeight: CGFloat = 34
     static let visibleRows = 6
@@ -114,8 +115,8 @@ struct CommandSuggestionList: View {
                 if let id = completion.selected?.id { proxy.scrollTo(id) }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(PaneBox(cornerRadius: 8).fill(colorScheme == .dark ? Color.white.opacity(0.06) : PixelInk.sandLight.opacity(0.6)))
+        .clipShape(PaneBox(cornerRadius: 8))
     }
 
     private func row(_ command: SlashCommand, selected: Bool) -> some View {
@@ -147,7 +148,7 @@ struct CommandSuggestionList: View {
         }
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, minHeight: Self.rowHeight, maxHeight: Self.rowHeight, alignment: .leading)
-        .background(selected ? Color.white.opacity(0.12) : Color.clear)
+        .background(selected ? (colorScheme == .dark ? Color.white.opacity(0.12) : PixelInk.sand) : Color.clear)
         .contentShape(Rectangle())
         .help(command.description ?? command.token)
     }

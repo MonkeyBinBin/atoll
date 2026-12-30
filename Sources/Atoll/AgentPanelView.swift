@@ -5,6 +5,8 @@ import SwiftUI
 struct AgentPanelView: View {
     @Bindable var model: IslandModel
     let agent: Agent
+    /// On the floating atoll's old computer, which has its own title bar and size.
+    var computer = false
     @Environment(AppSettings.self) private var settings
     @State private var draft = ""
     @State private var focusError: HerdrError?
@@ -16,13 +18,36 @@ struct AgentPanelView: View {
     private var store: AgentStore { model.store }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-            outputSection
-            replySection
-            footer
+        Group {
+            if computer {
+                VStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        header
+                        outputSection
+                        replySection
+                    }
+                    .modifier(TubeScreen())
+                    HStack(spacing: 12) {
+                        PowerLight(state: agent.state)
+                        footer
+                    }
+                    .padding(.horizontal, 4)
+                    .environment(\.colorScheme, .light)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    outputSection
+                    replySection
+                    footer
+                }
+                .padding(14)
+            }
         }
-        .padding(14)
+        .onDisappear {
+            // Closed or on to another agent: what's typed is there again next time.
+            if computer, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model.draftPrefill[agent.address] = draft }
+        }
         .onAppear {
             inputFocused = agent.replyMode.isText || agent.replyMode == .textAndKeys
             model.panelHasDraft = false
@@ -102,18 +127,22 @@ struct AgentPanelView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            AgentSprite(agent: agent, store: store, scale: 2)
+            if !computer { AgentSprite(agent: agent, store: store, scale: 2) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(targetLabel)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                if !computer {
+                    Text(targetLabel)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: 4) {
                         Image(systemName: agent.state.symbol)
                         Text("\(agent.state.fullLabel) · \(Format.duration(since: agent.stateSince, now: context.date))")
+                            .fixedSize()
                         NoOutputLabel(since: agent.noOutputSince, now: context.date)
                         Text("· Last status change \(Format.ago(agent.lastStatusChange, now: context.date))")
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(agent.state.color)
@@ -146,37 +175,40 @@ struct AgentPanelView: View {
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
             }
-            PinButton(model: model)
+            if !computer { PinButton(model: model) }
             doneBell
-            Button {
-                model.escape()
-            } label: {
-                Image(systemName: "list.bullet")
+            if !computer {
+                Button {
+                    model.escape()
+                } label: {
+                    Image(systemName: "list.bullet")
+                }
+                .buttonStyle(.borderless)
+                .help("Back to agent list (esc)")
             }
-            .buttonStyle(.borderless)
-            .help("Back to agent list (esc)")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(Color.white.opacity(headerHovered ? 0.07 : 0))
         )
         .padding(.horizontal, -6)
         .padding(.vertical, -4)
-        // The whole info row collapses the island in one click.
+        // The whole info row collapses the island in one click (the computer's window has nothing to collapse).
         .contentShape(Rectangle())
         .onTapGesture {
+            guard !computer else { return }
             if headerHovered { NSCursor.pop() }
             headerHovered = false
             model.collapse()
         }
         .onHover { inside in
-            guard inside != headerHovered else { return }
+            guard !computer, inside != headerHovered else { return }
             withAnimation(.easeOut(duration: 0.12)) { headerHovered = inside }
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help("Collapse to the island")
+        .help(computer ? "" : "Collapse to the island")
     }
 
     private var targetLabel: String {
@@ -188,6 +220,11 @@ struct AgentPanelView: View {
 
     // MARK: Output
 
+    /// nil = fill the window.
+    private var outputHeight: CGFloat? {
+        computer ? nil : settings.largePanel ? 460 : 220
+    }
+
     @ViewBuilder
     private var outputSection: some View {
         if let changes = store.panel?.changes {
@@ -195,7 +232,7 @@ struct AgentPanelView: View {
                 changes: changes,
                 store: store,
                 font: TerminalFont.font(family: settings.outputFontFamily, size: settings.outputFontSize),
-                height: settings.largePanel ? 460 : 220
+                height: outputHeight
             )
         } else {
             terminalOutput
@@ -220,9 +257,9 @@ struct AgentPanelView: View {
                 searching: model.outputSearch?.query.isEmpty == false,
                 scrollRequest: model.searchScrollRequest
             )
-            .frame(height: settings.largePanel ? 460 : 220)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .paneHeight(outputHeight)
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .clipShape(PaneBox(cornerRadius: 8))
             // Refreshed output, Messages only flipped, or back from the changes view: match the text as shown.
             .onChange(of: text, initial: true) { _, text in model.outputSearch?.update(text: text) }
             HStack(spacing: 8) {
@@ -233,12 +270,12 @@ struct AgentPanelView: View {
                 if rendered.fromTranscript {
                     Text("Transcript")
                         .padding(.horizontal, 5)
-                        .background(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                        .background(PaneBox().strokeBorder(Color.secondary.opacity(0.6)))
                         .help("The conversation from the agent's session file; turn off Messages only for the terminal screen")
                 } else if panel?.output?.isScreenOnly == true || agent.state == .working || agent.state.isNeedsYou {
                     Text("Screen only")
                         .padding(.horizontal, 5)
-                        .background(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                        .background(PaneBox().strokeBorder(Color.secondary.opacity(0.6)))
                 }
                 if !rendered.fromTranscript, let error = panel?.error {
                     Text("Couldn't read output: \(error.message)")
@@ -250,11 +287,11 @@ struct AgentPanelView: View {
                     ProgressView().controlSize(.mini)
                 }
                 Toggle("Messages only", isOn: Binding(get: { settings.messagesOnly }, set: { settings.messagesOnly = $0 }))
-                    .toggleStyle(.checkbox)
+                    .paneCheckbox()
                     .controlSize(.mini)
                     .help("Hide the input box, status lines and mod rows")
                 Toggle("Wrap", isOn: Binding(get: { settings.wrapOutput }, set: { settings.wrapOverride = $0 }))
-                    .toggleStyle(.checkbox)
+                    .paneCheckbox()
                     .controlSize(.mini)
                     .help("Wrap long lines instead of scrolling sideways")
                 Button { settings.adjustFontSize(-1) } label: { Image(systemName: "textformat.size.smaller") }
@@ -263,13 +300,15 @@ struct AgentPanelView: View {
                 Button { settings.adjustFontSize(1) } label: { Image(systemName: "textformat.size.larger") }
                     .buttonStyle(.borderless)
                     .help("Larger text (⌘+)")
-                Button {
-                    settings.largePanel.toggle()
-                } label: {
-                    Image(systemName: settings.largePanel ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                if !computer {
+                    Button {
+                        settings.largePanel.toggle()
+                    } label: {
+                        Image(systemName: settings.largePanel ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(settings.largePanel ? "Smaller panel" : "Larger panel")
                 }
-                .buttonStyle(.borderless)
-                .help(settings.largePanel ? "Smaller panel" : "Larger panel")
                 Button("Refresh") { store.refreshPanelOutput() }
                     .buttonStyle(.borderless)
             }
@@ -311,7 +350,7 @@ struct AgentPanelView: View {
         .font(.system(size: 11))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+        .background(PaneBox(cornerRadius: 6).fill(Color.white.opacity(0.08)))
     }
 
     private func outputText(_ panel: PanelState?) -> String {
@@ -349,7 +388,7 @@ struct AgentPanelView: View {
                 Spacer()
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
         case .none:
             Text("This session has exited.")
                 .font(.system(size: 12))
@@ -368,7 +407,7 @@ struct AgentPanelView: View {
                     .font(.system(size: 12))
                     .lineLimit(1...5)
                     .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                    .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.08)))
                     .focused($inputFocused)
                     .onSubmit(submit)
                     .disabled(inFlight)
@@ -486,7 +525,7 @@ struct AgentPanelView: View {
             }
             .font(.system(size: 11))
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
         } else if let notice = store.queueNotices[agent.address] {
             Label(notice == .dropped ? "Queued message dropped · the agent exited"
                   : "Queued message not sent · another message was still sending; it's back in the box",
@@ -518,7 +557,7 @@ struct AgentPanelView: View {
                         .font(.system(size: 11))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .background(PaneBox().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .disabled(disabled)
@@ -605,6 +644,7 @@ struct AgentPanelView: View {
                 } label: {
                     Label(interrupt.label, systemImage: "stop.circle")
                 }
+                .paneButton(interrupt == .confirming ? .stop : .sand)
                 .tint(interrupt == .confirming ? PixelPalette.error.color : nil)
                 .foregroundStyle(interrupt == .confirming ? PixelPalette.error.color : .primary)
                 .disabled(interrupt == .interrupting)
@@ -619,7 +659,7 @@ struct AgentPanelView: View {
             if let origin = agent.origin.map(OriginApp.init(origin:)), origin.canActivate {
                 // Started from a terminal outside Herdr: jump back to it.
                 Button {
-                    model.collapse()
+                    if !computer { model.collapse() }
                     origin.activate()
                 } label: {
                     Label("Switch to \(origin.name)", systemImage: "macwindow")

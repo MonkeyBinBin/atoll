@@ -73,7 +73,8 @@ struct TranscriptParserTests {
     @Test("Claude Code: only its own wrappers are skipped; other text starting with < is the user's")
     func claudeAngleBrackets() {
         #expect(parse(Rows.claudeUser("<hc from=\"t7\">run the tests</hc>"), .claudeCode)
-            == [TranscriptEntry(.user, "run the tests")])
+            == [TranscriptEntry(.user, "run the tests", from: "t7")])
+        #expect(parse(Rows.claudeUser("<hc>hi</hc>"), .claudeCode) == [TranscriptEntry(.user, "hi")])
         #expect(parse(Rows.claudeUser("<scheduled-task>daily</scheduled-task>"), .claudeCode).count == 1)
         #expect(parse(Rows.claudeUser("<pasted_content>log</pasted_content> what is this?"), .claudeCode).count == 1)
         #expect(parse(Rows.claudeUser("summary", extra: ["isCompactSummary": true]), .claudeCode).isEmpty)
@@ -548,6 +549,56 @@ struct TranscriptPanelTests {
         h.store.openPanel("t1")
         let transcript = try #require(await waitForTranscript(h))
         #expect(transcript.entries == [TranscriptEntry(.user, "hello")])
+    }
+
+    private static let fraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+
+    @Test("a turn started by another agent's message names the sender once; the user's own prompts and old ones don't",
+          arguments: [AgentTool.claudeCode, .codex])
+    func messages(tool: AgentTool) async throws {
+        let home = FakeHome()
+        defer { home.remove() }
+        let h = Harness()
+        let start = h.scheduler.now
+        func row(_ text: String, _ at: TimeInterval) -> String {
+            let stamp = start.addingTimeInterval(at).formatted(Self.fraction)
+            let body: [String: Any] = tool == .codex
+                ? ["type": "response_item", "payload": ["type": "message", "role": "user", "content": [["type": "input_text", "text": text]]]]
+                : ["type": "user", "message": ["role": "user", "content": text]]
+            return Rows.json(body.merging(["timestamp": stamp]) { $1 }) + "\n"
+        }
+        let id = "11111111-1111-4111-8111-111111111111"
+        let path = tool == .codex ? ".codex/sessions/2027/01/15/rollout-2027-01-15T08-00-00-\(id).jsonl" : ".claude/projects/-x/\(id).jsonl"
+        var log = row("<hc from=\"t9\">long ago</hc>", -3600)
+        let file = home.write(path, log)
+        h.store.transcriptLocator = TranscriptLocator(home: home.url, processStart: { _ in nil }, openFiles: { _ in [] })
+        var got: [String] = []
+        h.store.onMessage = { got.append("\($0)>\($1)") }
+        let app = tool == .codex ? "codex" : "claude-code"
+        var info = term("t1", "idle", app: app)
+        info.labels[SessionHint.idLabel] = id
+        func turn(_ n: UInt64, writes text: String) async throws {
+            log += row(text, h.scheduler.now.timeIntervalSince(start))
+            h.status("t1", "working", app: app, seq: 10 + n * 2)
+            // Nothing written yet at the first look.
+            h.scheduler.advance(by: 1)
+            try await Task.sleep(for: .milliseconds(60))
+            try log.write(to: file, atomically: false, encoding: .utf8)
+            h.scheduler.advance(by: 2)
+            try await Task.sleep(for: .milliseconds(60))
+            h.status("t1", "idle", app: app, seq: 11 + n * 2)
+        }
+        h.connect([info])
+        try await turn(1, writes: "<hc from=\"t7\">run the tests</hc>")
+        #expect(got == ["t7>t1"])
+        // Seconds later: the message before is within reach, but already told.
+        try await turn(2, writes: "thanks")
+        #expect(got == ["t7>t1"])
+        try await turn(3, writes: "<hc from=\"t8\">again</hc>")
+        #expect(got == ["t7>t1", "t8>t1"])
+        h.store.onMessage = nil
+        try await turn(4, writes: "<hc from=\"t8\">unheard</hc>")
+        #expect(got.count == 2)
     }
 
     @Test("while the panel is open the transcript is read again on a timer, with no status change; closing stops it")

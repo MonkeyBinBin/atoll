@@ -3,11 +3,12 @@ import AtollCore
 
 /// Development aid, active only when ATOLL_DEBUG_DIR is set: renders the island
 /// view to `<dir>/island.png` (no Screen Recording permission needed) and executes
-/// one-line commands written to `<dir>/cmd`: list | panel <t> | launch | collapse | esc | snap.
+/// one-line commands written to `<dir>/cmd`: list | panel <t> | launch | collapse | esc | snap | style <s>.
 @MainActor
 final class DebugHook {
     private let dir: URL
-    private weak var panel: NSWindow?
+    /// The island, or the window in window style.
+    weak var panel: NSWindow?
     private let model: IslandModel
     private var timer: Timer?
     /// bubble <address>: force a speech bubble for that agent's current state.
@@ -113,6 +114,13 @@ final class DebugHook {
             case "hour":
                 // hour <0-24> | hour off: pin the backdrop's time of day
                 SkyClock.shared.overrideHour = parts.count > 1 ? Double(parts[1]) : nil
+            case "snapwin":
+                // snapwin <name> <title...>: snapshot one of our windows by its title
+                if parts.count > 2, let window = NSApp.windows.first(where: { $0.title == parts[2...].joined(separator: " ") }) {
+                    snapshot(window: window, name: parts[1])
+                    try? "frame=\(window.frame) level=\(window.level.rawValue) visible=\(window.isVisible) key=\(window.isKeyWindow)"
+                        .write(to: dir.appendingPathComponent("\(parts[1]).txt"), atomically: true, encoding: .utf8)
+                }
             case "snapbubble":
                 if let bubble = NSApp.windows.first(where: { $0.isVisible && $0.contentView is FirstMouseHostingView<SpeechBubbleView> }) {
                     snapshot(window: bubble, name: "bubble")
@@ -166,6 +174,11 @@ final class DebugHook {
                 }
             case "move":
                 if parts.count > 2, let x = Double(parts[1]), let y = Double(parts[2]), let panel {
+                    // Posted moves never reach a tracking area: hand it to the ornament directly.
+                    if let surface = panel.contentView as? OrnamentSurface {
+                        surface.onMove?(CGPoint(x: x, y: surface.bounds.height - y))
+                        break
+                    }
                     panel.acceptsMouseMovedEvents = true
                     if let event = NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: x, y: y), modifierFlags: [],
                                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
@@ -185,6 +198,9 @@ final class DebugHook {
                         try? "focus=\(error.map { "\($0.kind): \($0.message)" } ?? "ok")".write(to: self.dir.appendingPathComponent("focus.txt"), atomically: true, encoding: .utf8)
                     }
                 }
+            case "style":
+                // style <island|ornament>
+                if parts.count > 1, let style = DisplayStyle(rawValue: parts[1]) { model.settings.displayStyle = style }
             case "large": model.settings.largePanel.toggle()
             case "today": model.openToday()
             case "space": model.setSpaceFilter(SpaceFilter(stored: parts.count > 1 && parts[1] != "all" ? parts[1] : ""))
@@ -222,7 +238,8 @@ final class DebugHook {
     }
 
     private func postKey(_ code: UInt16, command: Bool, shift: Bool = false, option: Bool = false) {
-        guard let panel else { return }
+        // The ornament's panes are in a window of their own.
+        guard let panel = panel?.contentView is OrnamentSurface ? NSApp.keyWindow ?? panel : panel else { return }
         let chars: String = switch code {
         case 18: "1"
         case 19: "2"
@@ -294,7 +311,7 @@ final class DebugHook {
         view.cacheDisplay(in: bounds, to: rep)
         let data = rep.representation(using: .png, properties: [:])
         try? data?.write(to: dir.appendingPathComponent("\(name).png"))
-        let info = "frame=\(panel.frame) agents=\(model.store.agents.map { "\($0.address):\($0.state.label)" }) mode=\(model.mode) key=\(panel.isKeyWindow) selection=\(model.selection) live=\(model.store.isLive) send=\(model.store.sendStates) keys=\(model.store.keyStates) answers=\(model.store.listAnswers) queued=\(model.store.queuedMessages) notices=\(model.store.queueNotices) choices=\(model.store.agents.compactMap { a in a.permissionChoices.map { "\(a.address):\($0.allowKey)/\($0.denyKey)" } }) interrupt=\(model.store.interruptStates) feedback=\(model.store.agents.compactMap { a in a.interruptFeedback.map { o in "\(a.address):\(o)" } }) launch=\(model.store.launchState) visible=\(panel.isVisible) fullscreen=\(model.fullScreen) hidden=\(model.hiddenByFullScreen) collapsed=\(model.collapsedAgents?.map(\.address) ?? []) pinned=\(model.pinned) search=\(model.outputSearch.map { "\($0.query)|\($0.counter ?? "-")" } ?? "closed") searchFocused=\(model.searchFieldFocused) transcript=\(model.store.panel?.transcript.map { "\($0.entries.count)" } ?? "none") sessions=\(model.store.agents.map { "\($0.address):pid=\($0.session.pid.map(String.init) ?? "-"),id=\($0.session.sessionID.map { String($0.prefix(8)) } ?? "-"),cwd=\($0.projectPath)" })\n"
+        let info = "frame=\(panel.frame) agents=\(model.store.agents.map { "\($0.address):\($0.state.label)" }) mode=\(model.mode) key=\(panel.isKeyWindow) selection=\(model.selection.map(String.init) ?? "-") live=\(model.store.isLive) send=\(model.store.sendStates) keys=\(model.store.keyStates) answers=\(model.store.listAnswers) queued=\(model.store.queuedMessages) notices=\(model.store.queueNotices) choices=\(model.store.agents.compactMap { a in a.permissionChoices.map { "\(a.address):\($0.allowKey)/\($0.denyKey)" } }) interrupt=\(model.store.interruptStates) feedback=\(model.store.agents.compactMap { a in a.interruptFeedback.map { o in "\(a.address):\(o)" } }) launch=\(model.store.launchState) visible=\(panel.isVisible) fullscreen=\(model.fullScreen) hidden=\(model.hiddenByFullScreen) collapsed=\(model.collapsedAgents?.map(\.address) ?? []) pinned=\(model.pinned) search=\(model.outputSearch.map { "\($0.query)|\($0.counter ?? "-")" } ?? "closed") searchFocused=\(model.searchFieldFocused) transcript=\(model.store.panel?.transcript.map { "\($0.entries.count)" } ?? "none") sessions=\(model.store.agents.map { "\($0.address):pid=\($0.session.pid.map(String.init) ?? "-"),id=\($0.session.sessionID.map { String($0.prefix(8)) } ?? "-"),cwd=\($0.projectPath)" })\n"
         try? info.write(to: dir.appendingPathComponent("\(name).txt"), atomically: true, encoding: .utf8)
     }
 }

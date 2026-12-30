@@ -45,8 +45,7 @@ struct TodayView: View {
                     }
                     .padding(8)
                 }
-                .frame(maxHeight: 420)
-                .fixedSize(horizontal: false, vertical: true)
+                .paneScroll()
             }
         }
         .onChange(of: agentChoices.map(\.address)) { _, addresses in
@@ -145,7 +144,7 @@ private struct TimelineRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(Color.white.opacity(hovered && !entry.gone ? 0.08 : 0.04))
         )
         .opacity(entry.gone ? 0.55 : 1)
