@@ -1,76 +1,185 @@
 import AppKit
 import AtollCore
 
-/// PROTOTYPE (demo mode only): the floating atoll's geometry and pixels. One sandbar per Herdr space, one spot
-/// per agent. Everything is in art pixels with the origin at the bottom center, y down (so y is negative):
-/// the scene can grow and shrink without moving on the desktop.
+/// PROTOTYPE (demo mode only): who gets an islet of their own. Sub-agents at rest go back to the islet of whoever
+/// started them and are only counted there; the others are joined to it by a bridge.
+struct OrnamentCrew: Equatable {
+    var shown: [Agent]
+    /// Sub-agents counted on a shown agent, by its address.
+    var folded: [String: [Agent]] = [:]
+    /// Shown sub-agent → the shown agent its bridge leads to.
+    var parents: [String: String] = [:]
+
+    /// `lingering`: just finished, still on their islets until their lanterns are home.
+    init(_ agents: [Agent], lingering: Set<String> = []) {
+        let roots = SubAgents.roots(agents)
+        let byAddress = Dictionary(agents.map { ($0.address, $0) }, uniquingKeysWith: { first, _ in first })
+        func rests(_ agent: Agent) -> Bool {
+            guard roots[agent.address] != nil, !lingering.contains(agent.address) else { return false }
+            return agent.state == .idle || agent.state == .exited || (agent.state == .done && agent.acknowledged)
+        }
+        shown = agents.filter { !rests($0) }
+        // `roots` only holds agents whose line of parents is here, in one space and free of loops.
+        for agent in agents where roots[agent.address] != nil {
+            var parent = agent.parent.flatMap { byAddress[$0] }
+            while let at = parent, rests(at) { parent = at.parent.flatMap { byAddress[$0] } }
+            guard let parent else { continue }
+            if rests(agent) { folded[parent.address, default: []].append(agent) } else { parents[agent.address] = parent.address }
+        }
+    }
+
+    /// The islet an agent is on: its own, or the one it's counted on.
+    func host(of address: String) -> String? {
+        if shown.contains(where: { $0.address == address }) { return address }
+        return folded.first { $0.value.contains { $0.address == address } }?.key
+    }
+}
+
+/// The floating atoll's geometry: one islet per agent, a lagoon per Herdr space. Everything is in art pixels with
+/// the origin at the bottom center, y down (so y is negative): the scene can grow and shrink without moving on
+/// the desktop.
 struct OrnamentLayout: Equatable {
     struct Island: Equatable {
+        /// The agent's address; "" = the empty islet shown without agents.
         var id: String
         var center: CGPoint
         /// Half extents of the sand.
         var rx: CGFloat
         var ry: CGFloat
+        /// A sub-agent's: smaller, no palm.
+        var small = false
+
+        /// Gives each islet its own outline and plants, the same every time.
+        var seed: Int { id.unicodeScalars.reduce(7) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF } }
+    }
+
+    struct Bridge: Equatable {
+        var from: String
+        var to: String
     }
 
     var islands: [Island]
     /// Where each agent's feet are.
     var feet: [String: CGPoint]
+    var bridges: [Bridge] = []
 
-    static let slot: CGFloat = 20
-    static let rowDepth: CGFloat = 13
     /// Water around the sand, including the faded edge.
     static let margin: CGFloat = 26
 
-    static func compute(_ agents: [Agent]) -> OrnamentLayout {
-        // By name, not by urgency: a sandbar keeps its place while its agents' states change.
-        let groups = Dictionary(grouping: agents) { $0.spaceID ?? "" }.sorted { a, b in
+    /// Islets that keep their places among each other.
+    private struct Block {
+        var islands: [Island]
+        var minX: CGFloat { islands.map { $0.center.x - $0.rx }.min() ?? 0 }
+        var maxX: CGFloat { islands.map { $0.center.x + $0.rx }.max() ?? 0 }
+        var minY: CGFloat { islands.map { $0.center.y - $0.ry }.min() ?? 0 }
+        var maxY: CGFloat { islands.map { $0.center.y + $0.ry }.max() ?? 0 }
+        var width: CGFloat { maxX - minX }
+        var height: CGFloat { maxY - minY }
+
+        func moved(_ dx: CGFloat, _ dy: CGFloat) -> [Island] {
+            islands.map { island in
+                var island = island
+                island.center.x += dx
+                island.center.y += dy
+                return island
+            }
+        }
+
+        /// Rows of blocks, centered, wider than high.
+        static func pack(_ blocks: [Block], gap: CGSize, stagger: CGFloat) -> Block {
+            let area = blocks.reduce(0) { $0 + ($1.width + gap.width) * ($1.height + gap.height) }
+            let limit = max((area * 1.9).squareRoot(), blocks.map(\.width).max() ?? 0)
+            var rows: [[Block]] = []
+            var used: CGFloat = 0
+            for block in blocks {
+                if rows.isEmpty || used + gap.width + block.width > limit {
+                    rows.append([block])
+                    used = block.width
+                } else {
+                    rows[rows.count - 1].append(block)
+                    used += gap.width + block.width
+                }
+            }
+            var placed: [Island] = []
+            var y: CGFloat = 0
+            for row in rows {
+                let height = row.map(\.height).max() ?? 0
+                var x = -(row.reduce(0) { $0 + $1.width } + gap.width * CGFloat(row.count - 1)) / 2
+                for (index, block) in row.enumerated() {
+                    // Uneven, so rows don't read as a grid.
+                    let drop = index.isMultiple(of: 2) ? 0 : stagger
+                    placed += block.moved(x - block.minX, y + (height - block.height) / 2 + drop - block.minY)
+                    x += block.width + gap.width
+                }
+                y += height + (row.count > 1 ? stagger : 0) + gap.height
+            }
+            return Block(islands: placed)
+        }
+    }
+
+    static func compute(_ crew: OrnamentCrew) -> OrnamentLayout {
+        // By name and address, not by urgency: an islet keeps its place while states change.
+        func before(_ a: Agent, _ b: Agent) -> Bool { a.address.compare(b.address, options: .numeric) == .orderedAscending }
+        let spaces = Dictionary(grouping: crew.shown) { $0.spaceID ?? "" }.sorted { a, b in
             if a.key.isEmpty != b.key.isEmpty { return b.key.isEmpty }
             return (a.value[0].spaceName ?? "", a.key) < (b.value[0].spaceName ?? "", b.key)
         }
-        guard !groups.isEmpty else {
+        guard !spaces.isEmpty else {
             return OrnamentLayout(islands: [Island(id: "", center: CGPoint(x: 0, y: -margin - 10), rx: 18, ry: 9)], feet: [:])
         }
+        let children = Dictionary(grouping: crew.shown.filter { crew.parents[$0.address] != nil }) { crew.parents[$0.address]! }
 
-        var islands: [Island] = []
-        var feet: [String: CGPoint] = [:]
-        let perRow = groups.count == 1 ? 1 : groups.count <= 4 ? 2 : 3
-        var bottom = -margin
-        // Front row first, each next one further back.
-        for start in stride(from: 0, to: groups.count, by: perRow) {
-            let row = groups[start..<min(start + perRow, groups.count)].map { id, members in
-                let columns = members.count > 6 ? 4 : min(members.count, 3)
-                let rows = (members.count + columns - 1) / columns
-                return (id: id, members: members, columns: columns, rows: rows,
-                        rx: CGFloat(columns) * slot / 2 + 9, ry: CGFloat(rows) * rowDepth / 2 + 7)
+        let seas = spaces.map { _, members in
+            let families = members.filter { crew.parents[$0.address] == nil }.sorted(by: before).map { root in
+                family(root.address) { address in (children[address] ?? []).sorted(by: before).map(\.address) }
             }
-            let gap: CGFloat = 12
-            let width = row.reduce(0) { $0 + $1.rx * 2 } + gap * CGFloat(row.count - 1)
-            var x = -width / 2
-            var top = bottom
-            for (index, item) in row.enumerated() {
-                // Uneven, so rows don't read as a grid.
-                let y = bottom - item.ry - (index.isMultiple(of: 2) ? 0 : 9)
-                let center = CGPoint(x: (x + item.rx).rounded(), y: y.rounded())
-                islands.append(Island(id: item.id, center: center, rx: item.rx, ry: item.ry))
-                x += item.rx * 2 + gap
-                top = min(top, y - item.ry)
-                // Whoever needs you stands in front.
-                let standing = item.members.sorted {
-                    ($0.state.needsAttention ? 0 : 1, $0.address) < ($1.state.needsAttention ? 0 : 1, $1.address)
-                }
-                for (i, agent) in standing.enumerated() {
-                    let line = i / item.columns
-                    let count = min(item.columns, standing.count - line * item.columns)
-                    let dx = (CGFloat(i % item.columns) - CGFloat(count - 1) / 2) * slot
-                    let front = center.y + CGFloat(item.rows - 1) * rowDepth / 2 + 3
-                    let step: CGFloat = agent.state.needsAttention ? 3 : 0
-                    feet[agent.address] = CGPoint(x: (center.x + dx).rounded(), y: (front - CGFloat(line) * rowDepth + step).rounded())
-                }
-            }
-            bottom = top - 14
+            // Families first, so those on their own fill up the rest.
+            let ordered = families.filter { $0.islands.count > 1 } + families.filter { $0.islands.count == 1 }
+            return Block.pack(ordered, gap: CGSize(width: 12, height: 16), stagger: 6)
         }
-        return OrnamentLayout(islands: islands, feet: feet)
+        // Further apart: deep water between one space's lagoon and the next.
+        let all = Block.pack(seas, gap: CGSize(width: 26, height: 27), stagger: 8)
+        let islands = all.moved(-(all.minX + all.maxX) / 2, -all.maxY - margin).map { island in
+            var island = island
+            island.center = CGPoint(x: island.center.x.rounded(), y: island.center.y.rounded())
+            return island
+        }
+        let waiting = Set(crew.shown.filter { $0.state.needsAttention }.map(\.address))
+        let feet = islands.map { island in
+            // Whoever needs you comes to the water's edge.
+            (island.id, CGPoint(x: island.center.x + (island.small ? 0 : island.plantSide * -2), y: island.center.y + 3 + (waiting.contains(island.id) ? 3 : 0)))
+        }
+        return OrnamentLayout(
+            islands: islands, feet: Dictionary(uniqueKeysWithValues: feet),
+            bridges: islands.compactMap { island in crew.parents[island.id].map { Bridge(from: island.id, to: $0) } }
+        )
+    }
+
+    /// An agent at the back, its sub-agents in rows of up to three in front of it (each with its own in turn).
+    private static func family(_ root: String, children: (String) -> [String]) -> Block {
+        let head = Island(id: root, center: .zero, rx: 18, ry: 10)
+        var generation = children(root)
+        var placed = [head]
+        var y: CGFloat = 0
+        while !generation.isEmpty {
+            for start in stride(from: 0, to: generation.count, by: 3) {
+                let row = generation[start..<min(start + 3, generation.count)]
+                y += 36
+                for (index, id) in row.enumerated() {
+                    // Never straight below: a bridge behind a character's head can't be seen.
+                    let lone: CGFloat = row.count == 1 ? 24 : 0
+                    let x = (CGFloat(index) - CGFloat(row.count - 1) / 2) * 42 + lone + (row.count == 3 ? 9 : 0)
+                    placed.append(Island(id: id, center: CGPoint(x: x, y: y + (index.isMultiple(of: 2) ? 0 : 5)), rx: 14, ry: 8, small: true))
+                }
+            }
+            generation = generation.flatMap(children)
+        }
+        return Block(islands: placed)
+    }
+
+    /// Along the bridge between two islets, arched a little.
+    static func bridgePoint(_ a: CGPoint, _ b: CGPoint, _ t: Double) -> CGPoint {
+        CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t - sin(t * .pi) * 4)
     }
 
     /// Half width and height of the canvas that holds it.
@@ -82,20 +191,25 @@ struct OrnamentLayout: Equatable {
         )
     }
 
-    /// A step of the way to `target`: sandbars rise, sink and drift, agents walk to their new spot.
+    /// A step of the way to `target`: islets rise, sink and drift, their agents with them.
     func eased(to target: OrnamentLayout, by t: CGFloat) -> OrnamentLayout {
         func mix(_ a: CGFloat, _ b: CGFloat) -> CGFloat { abs(b - a) < 0.3 ? b : a + (b - a) * t }
         func mix(_ a: CGPoint, _ b: CGPoint) -> CGPoint { CGPoint(x: mix(a.x, b.x), y: mix(a.y, b.y)) }
         var next: [Island] = target.islands.map { goal in
             let from = islands.first { $0.id == goal.id } ?? Island(id: goal.id, center: goal.center, rx: 1, ry: 1)
-            return Island(id: goal.id, center: mix(from.center, goal.center), rx: mix(from.rx, goal.rx), ry: mix(from.ry, goal.ry))
+            return Island(id: goal.id, center: mix(from.center, goal.center), rx: mix(from.rx, goal.rx), ry: mix(from.ry, goal.ry), small: goal.small)
         }
         for gone in islands where !target.islands.contains(where: { $0.id == gone.id }) && gone.ry > 1 {
-            next.append(Island(id: gone.id, center: gone.center, rx: mix(gone.rx, 0), ry: mix(gone.ry, 0)))
+            next.append(Island(id: gone.id, center: gone.center, rx: mix(gone.rx, 0), ry: mix(gone.ry, 0), small: gone.small))
         }
         return OrnamentLayout(islands: next, feet: target.feet.mapValues { $0 }.merging(feet) { goal, from in mix(from, goal) }
-            .filter { target.feet[$0.key] != nil })
+            .filter { target.feet[$0.key] != nil }, bridges: target.bridges)
     }
+}
+
+extension OrnamentLayout.Island {
+    /// Which side its palm or rock is on.
+    var plantSide: CGFloat { seed.isMultiple(of: 2) ? -1 : 1 }
 }
 
 /// Draws a layout into a small bitmap, shown enlarged by whole numbers.
@@ -216,6 +330,8 @@ struct OrnamentPainter {
             }
         }
 
+        for bridge in layout.bridges { draw(bridge, field: field, put: put) }
+
         // Shade under each character.
         let shade = Self.blend(Self.sandWet, (0x3A, 0x30, 0x70), night * 0.4)
         for feet in layout.feet.values {
@@ -224,11 +340,13 @@ struct OrnamentPainter {
             for x in -4...3 { put(cx + x, cy + 1, shade) }
         }
 
-        // Something growing at the back of each sandbar.
-        for (index, island) in layout.islands.enumerated() where island.ry > 6 {
-            let art = index % 3 == 2 ? Self.rock : Self.palm
-            let side: CGFloat = index.isMultiple(of: 2) ? -1 : 1
-            let (bx, by) = canvas(CGPoint(x: island.center.x + side * (island.rx - 7), y: island.center.y - island.ry * 0.45))
+        // Something growing at the back of most islets.
+        for island in layout.islands where island.ry > 6 {
+            let kind = island.seed / 2 % 4
+            guard !island.small || kind == 0 else { continue }
+            let art = island.small || kind == 1 ? Self.rock : Self.palm
+            let side = island.plantSide
+            let (bx, by) = canvas(CGPoint(x: island.center.x + side * (island.rx - 5), y: island.center.y - island.ry * 0.3))
             for (r, row) in art.enumerated() {
                 for (c, ch) in row.enumerated() {
                     let dx = side < 0 ? c - row.count / 2 : row.count / 2 - c
@@ -245,6 +363,32 @@ struct OrnamentPainter {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
+    /// Planks between two islets, over the water only.
+    private func draw(_ bridge: OrnamentLayout.Bridge, field: [Float], put: (Int, Int, RGB) -> Void) {
+        guard let a = layout.islands.first(where: { $0.id == bridge.from }), let b = layout.islands.first(where: { $0.id == bridge.to }) else { return }
+        let w = Int(size.width), h = Int(size.height)
+        let dx = b.center.x - a.center.x, dy = b.center.y - a.center.y
+        let length = hypot(dx, dy)
+        guard length > 1 else { return }
+        func dim(_ color: RGB) -> RGB { night > 0 ? Self.blend(color, (0x24, 0x1C, 0x50), night * 0.45) : color }
+        let plank = dim(PixelColor(0xD9A066).rgb), seam = dim(PixelColor(0x9A6238).rgb), rail = dim(PixelColor(0x5B3423).rgb)
+        let shadow = Self.blend(waterDeep, (0x10, 0x18, 0x30), 0.35)
+        func stamp(_ color: (Int, Double) -> RGB, drop: CGFloat) {
+            for step in 0...Int(length * 2) {
+                let along = Double(step) / 2
+                let p = OrnamentLayout.bridgePoint(a.center, b.center, along / length)
+                for side in stride(from: -2.5, through: 2.5, by: 0.5) {
+                    let (x, y) = canvas(CGPoint(x: p.x - dy / length * side, y: p.y + dx / length * side + drop))
+                    // On to the sand by a pixel, so it doesn't float.
+                    guard x >= 0, y >= 0, x < w, y < h, field[y * w + x] > -1.5 else { continue }
+                    put(x, y, color(Int(along), side))
+                }
+            }
+        }
+        stamp({ _, _ in shadow }, drop: 3)
+        stamp({ along, side in abs(side) >= 2 ? rail : along.isMultiple(of: 3) ? seam : plank }, drop: 0)
+    }
+
     private func point(_ x: Int, _ y: Int) -> CGPoint {
         CGPoint(x: CGFloat(x) + 0.5 - size.width / 2, y: CGFloat(y) + 0.5 - size.height)
     }
@@ -256,8 +400,11 @@ struct OrnamentPainter {
     /// Distance to the nearest sand, in pixels; the outline wobbles so no sandbar is a plain ellipse.
     private func distance(_ p: CGPoint) -> CGFloat {
         var nearest: CGFloat = 99
-        for (index, island) in layout.islands.enumerated() where island.ry > 0.5 {
+        for island in layout.islands where island.ry > 0.5 {
             let dx = p.x - island.center.x, dy = p.y - island.center.y
+            // Too far to be seen from here.
+            guard abs(dx) < island.rx + 34, abs(dy) < island.ry + 34 else { continue }
+            let index = island.seed % 97
             let e = sqrt(pow(dx / island.rx, 2) + pow(dy / island.ry, 2))
             let length = sqrt(dx * dx + dy * dy)
             // Along the ray from the center: how far past the outline.

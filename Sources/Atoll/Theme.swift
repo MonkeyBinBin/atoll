@@ -1,7 +1,9 @@
 import AtollCore
 import SwiftUI
 
-struct PixelColor {
+struct PixelColor: Equatable {
+    static func == (a: PixelColor, b: PixelColor) -> Bool { a.rgb == b.rgb }
+
     let rgb: (UInt8, UInt8, UInt8)
 
     init(_ hex: UInt32) {

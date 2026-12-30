@@ -13,6 +13,9 @@ final class OrnamentState {
     var layout = OrnamentLayout(islands: [], feet: [:])
     var agents: [Agent] = []
     var subAgents: [String: [Agent]] = [:]
+    /// Boats and lanterns under way, and who is hopping (art pixels off the ground).
+    var marks: [OrnamentEffect.Mark] = []
+    var hops: [String: Int] = [:]
     var hovered: String?
     /// The open card's tail, toward the character it's about.
     var tail: PixelFrame.Tail?
@@ -33,6 +36,12 @@ final class OrnamentController: NSObject {
     private let bubblePanel: NSPanel
     private var target = OrnamentLayout(islands: [], feet: [:])
     private var timer: Timer?
+    private var tick = 0
+    private var crew = OrnamentCrew([])
+    private var effects: [OrnamentEffect] = []
+    /// Sub-agents that just finished, until when they keep their islets.
+    private var lingering: [String: Date] = [:]
+    private var demoTimer: Timer?
     private var field: (islands: [OrnamentLayout.Island], size: CGSize, values: [Float])?
     private var cardHeight: CGFloat = 200
     private var keyMonitor: Any?
@@ -117,6 +126,22 @@ final class OrnamentController: NSObject {
         } then: { $0.applyVisibility() }
         observe { _ = $0.mode } then: { $0.applyCard() }
         observe { _ in _ = settings.largePanel } then: { $0.placeCard() }
+        if DemoMode.isOn { startDemoTraffic() }
+    }
+
+    /// Prototype: traffic to look at. Real messages will come from the receivers' transcripts.
+    private func startDemoTraffic() {
+        let trips: [(OrnamentEffect.Kind, String, String)] = [
+            (.boat, "t1", "t2"), (.lantern, "t6", "t1"), (.boat, "t2", "t1"), (.boat, "t4", "t5"), (.lantern, "t7", "t1"), (.boat, "t6", "t7"),
+        ]
+        var next = 0
+        demoTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                let (kind, from, to) = trips[next % trips.count]
+                next += 1
+                self?.send(kind, from: from, to: to)
+            }
+        }
     }
 
     private func observe(_ read: @escaping @MainActor (IslandModel) -> Void, then act: @escaping @MainActor (OrnamentController) -> Void) {
@@ -150,6 +175,7 @@ final class OrnamentController: NSObject {
         closed = true
         PaneBox.pixel = false
         timer?.invalidate()
+        demoTimer?.invalidate()
         removeMonitors()
         hoverTask?.cancel()
         bubbleTask?.cancel()
@@ -166,42 +192,107 @@ final class OrnamentController: NSObject {
 
     private func agentsChanged() {
         guard !closed else { return }
-        let (shown, folded) = SubAgents.fold(SpaceGrouping.islandAgents(model.store.agents, filter: model.spaceFilter))
-        state.agents = shown
-        state.subAgents = folded
-        state.scale = settings.ornamentScale
-        target = OrnamentLayout.compute(shown)
-        if state.layout.islands.isEmpty || !model.animating { state.layout = target }
-        announce(shown)
+        let agents = SpaceGrouping.islandAgents(model.store.agents, filter: model.spaceFilter)
+        noticeFinished(agents)
+        crew = OrnamentCrew(agents, lingering: Set(lingering.keys))
+        state.agents = crew.shown
+        state.subAgents = crew.folded
+        // A crowd gets a smaller size, so it doesn't take over the desktop.
+        state.scale = crew.shown.count > 8 ? max(settings.ornamentScale - 1, 2) : settings.ornamentScale
+        target = OrnamentLayout.compute(crew)
+        if state.layout.islands.isEmpty || !animates { state.layout = target }
+        announce(crew.shown)
         draw()
+        updateTimer()
+    }
+
+    private var animates: Bool { model.animating && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+
+    /// A sub-agent whose turn just ended sends a lantern to whoever started it, and stays until it's there.
+    private func noticeFinished(_ agents: [Agent]) {
+        guard animates else {
+            lingering = [:]
+            return
+        }
+        let before = Dictionary(state.agents.map { ($0.address, $0.state) }, uniquingKeysWith: { first, _ in first })
+        for agent in agents where before[agent.address] == .working && (agent.state == .done || agent.state == .idle) {
+            guard let parent = crew.parents[agent.address], lingering[agent.address] == nil else { continue }
+            lingering[agent.address] = Date().addingTimeInterval(4)
+            send(.lantern, from: agent.address, to: parent)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4.1) { [weak self] in
+                guard let self, !self.closed else { return }
+                self.lingering = self.lingering.filter { $0.value > Date() }
+                self.agentsChanged()
+            }
+        }
+    }
+
+    /// Something for `to` leaves `from`; agents counted on another's islet use that one.
+    func send(_ kind: OrnamentEffect.Kind, from: String, to: String) {
+        guard animates, settings.islandVisible, let from = crew.host(of: from), let to = crew.host(of: to), from != to,
+              kind == .boat || crew.parents[from] == to else { return }
+        effects.append(OrnamentEffect(kind: kind, from: from, to: to, start: Date()))
         updateTimer()
     }
 
     private func updateTimer() {
         guard !closed else { return }
-        let moving = state.layout != target
-        let interval: TimeInterval? = !model.animating || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            ? nil : moving ? 1.0 / 15 : 0.25
+        let busy = state.layout != target || !effects.isEmpty
+        let interval: TimeInterval? = !animates ? nil : busy ? 1.0 / 15 : 0.25
         guard timer?.timeInterval != interval else { return }
         timer?.invalidate()
         timer = interval.map { interval in
             Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.step(moving: interval < 0.1) }
+                MainActor.assumeIsolated { self?.step() }
             }
         }
-        if interval == nil, moving {
-            state.layout = target
-            draw()
+        if interval == nil {
+            effects = []
+            state.marks = []
+            state.hops = [:]
+            if state.layout != target {
+                state.layout = target
+                draw()
+            }
         }
     }
 
-    private func step(moving: Bool) {
+    private func step() {
+        let moving = state.layout != target
         if moving { state.layout = state.layout.eased(to: target, by: 0.25) }
-        draw()
-        if state.layout == target, moving { updateTimer() }
+        // The water only has four frames a second; what travels on it is drawn apart.
+        if moving || tick != Self.waveTick { draw() }
+        stepEffects()
+        updateTimer()
     }
 
+    private func stepEffects() {
+        guard !effects.isEmpty || !state.marks.isEmpty || !state.hops.isEmpty else { return }
+        let now = Date()
+        var marks: [OrnamentEffect.Mark] = []
+        var hops: [String: Int] = [:]
+        effects.removeAll { effect in
+            guard let frame = effect.frame(at: now, in: state.layout, depth: depth) else { return true }
+            marks += frame.marks
+            if frame.hop > 0 { hops[effect.to] = frame.hop }
+            return false
+        }
+        if state.marks != marks { state.marks = marks }
+        if state.hops != hops { state.hops = hops }
+    }
+
+    /// Distance to the nearest sand, from the field the water was drawn with.
+    private func depth(_ p: CGPoint) -> Float {
+        guard let field else { return 99 }
+        let x = Int(p.x + field.size.width / 2), y = Int(p.y + field.size.height)
+        guard x >= 0, y >= 0, x < Int(field.size.width), y < Int(field.size.height) else { return 99 }
+        return field.values[y * Int(field.size.width) + x]
+    }
+
+    private static var waveTick: Int { Int(Date().timeIntervalSinceReferenceDate * 4) }
+
     private func draw() {
+        tick = Self.waveTick
         let a = state.layout.extent, b = target.extent
         let size = CGSize(width: max(a.width, b.width) * 2, height: max(a.height, b.height))
         let hour = SkyClock.shared.hour(at: Date())
@@ -214,7 +305,7 @@ final class OrnamentController: NSObject {
             layout: state.layout, size: size, water: Self.rgb(palette.water), waterDeep: Self.rgb(palette.waterDeep),
             crest: Self.rgb(palette.crest), night: palette.stars, glows: glows, gray: !model.store.isLive,
             // The same waves at either timer speed.
-            tick: Int(Date().timeIntervalSinceReferenceDate * 4)
+            tick: tick
         )
         if field?.islands != state.layout.islands || field?.size != size {
             field = (state.layout.islands, size, painter.distances())
@@ -587,16 +678,28 @@ struct OrnamentView: View {
                     .resizable()
                     .frame(width: state.size.width * scale, height: state.size.height * scale)
             }
+            OrnamentTraffic(state: state)
             ForEach(state.agents) { agent in
                 if let feet = state.layout.feet[agent.address] {
                     AgentSprite(agent: agent, store: model.store, scale: state.scale)
                         .overlay(alignment: .topTrailing) {
-                            SubAgentCountBadge(agents: state.subAgents[agent.address] ?? [])
-                                .offset(x: 3, y: -1)
+                            let resting = state.subAgents[agent.address]?.count ?? 0
+                            if resting > 0 {
+                                Text("+\(resting)")
+                                    .font(.system(size: 9, weight: .heavy, design: .monospaced))
+                                    .foregroundStyle(PixelInk.outline)
+                                    .padding(.horizontal, 4)
+                                    .padding(.vertical, 1)
+                                    .background(PaneBox().fill(PixelInk.cream))
+                                    .overlay(PaneBox().strokeBorder(PixelInk.outline, lineWidth: 1))
+                                    .fixedSize()
+                                    .offset(x: 12, y: -4)
+                                    .accessibilityLabel("\(resting) sub-agent\(resting == 1 ? "" : "s") at rest")
+                            }
                         }
                         .brightness(state.hovered == agent.address ? 0.12 : 0)
                         .offset(x: (feet.x + state.size.width / 2 - 8).rounded() * scale,
-                                y: (feet.y + state.size.height - 15).rounded() * scale - (state.hovered == agent.address ? scale : 0))
+                                y: (feet.y + state.size.height - 15).rounded() * scale - (state.hovered == agent.address ? scale : 0) - CGFloat(state.hops[agent.address] ?? 0) * scale)
                         .zIndex(1000 + feet.y) // feet.y is negative; the water is at 0
                         .transition(.opacity)
                 }
@@ -604,6 +707,26 @@ struct OrnamentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .environment(\.islandAnimating, model.animating)
+    }
+}
+
+/// Boats and lanterns, on their own so the characters aren't laid out again for each of their frames.
+private struct OrnamentTraffic: View {
+    let state: OrnamentState
+
+    var body: some View {
+        let scale = CGFloat(state.scale)
+        Canvas { context, _ in
+            for mark in state.marks {
+                let rect = CGRect(x: (CGFloat(mark.x) + state.size.width / 2) * scale, y: (CGFloat(mark.y) + state.size.height) * scale,
+                                  width: CGFloat(mark.width) * scale, height: CGFloat(mark.height) * scale)
+                context.fill(Path(rect), with: .color(mark.color.color.opacity(mark.opacity)))
+            }
+        }
+        .frame(width: state.size.width * scale, height: state.size.height * scale)
+        .zIndex(1)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

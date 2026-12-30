@@ -111,7 +111,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.model.pendingLaunchRecipe = nil
             if succeeded { self.settings.recordLaunch(recipe) }
         }
-        island.debugHook?.onOther = { [weak self] parts, dir in self?.notifier.debugCommand(parts, dir: dir) }
+        island.debugHook?.onOther = { [weak self] parts, dir in
+            // `boat t1 t2`, `lantern t6 t1`
+            if parts.count > 2, let kind: OrnamentEffect.Kind = ["boat": .boat, "lantern": .lantern][parts[0]] {
+                self?.ornament?.send(kind, from: parts[1], to: parts[2])
+            } else {
+                self?.notifier.debugCommand(parts, dir: dir)
+            }
+        }
         store.onNotifyWhenDone = { [weak self] agent in self?.notifier.notifyWhenDone(agent) }
         store.onQueuedSent = { [weak self] agent in self?.island.handleQueuedSent(agent) }
         store.onQueuedFailed = { [weak self] address, text in self?.model.draftPrefill[address] = text }

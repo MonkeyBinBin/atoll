@@ -14,3 +14,4 @@
 
 - 2026-12-30（agent）：原型完成，只在 `ATOLL_DEMO=1` 開放（`DisplayStyle.ornament`）。場景以低解析度點陣圖繪製後整數倍放大（`OrnamentScene.swift`），視窗、卡片與滑鼠處理在 `OrnamentController.swift`。待使用者確認外觀。正式接上時要移除雙欄視窗（`MainWindow.swift` 與各窗格的 `windowed` 分支）
 - 2026-12-30（agent）：使用者反映卡片與島的樣式不搭。卡片、泡泡、hover 卡改用同一套像素樣式（`PixelUI.swift`）：沙色階梯外框與指向角色的尾巴、像素按鈕／勾選框／輸入框。窗格共用的圓角改走 `PaneBox`，只有環礁模式切成像素邊角，Island 與 Window 外觀不變
+- 2026-12-30（agent）：使用者同意改成一人一島。同 space 的小島共用一片潟湖；子 agent 以木橋接到派出它的 agent，閒置時收回主島並以 `+n` 標示；agent 互傳訊息以紙船、子 agent 完成以沿橋的燈籠表示，抵達時對方跳一下。超過 8 座島自動縮小一級。燈籠已由狀態變化觸發；紙船目前是 demo 定時播放，正式接上時要從收件者對話紀錄的 `<hc from="…">` 判斷。`ATOLL_DEMO_CREW=n` 在 demo 多加 n 個 agent（截圖用的預設 demo 不變）
