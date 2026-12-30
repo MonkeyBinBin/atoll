@@ -62,7 +62,7 @@ enum PixelInk {
 
 /// A frame drawn in art pixels, with an optional tail pointing at whoever it belongs to.
 struct PixelFrame: View {
-    enum Edge { case left, right, top }
+    enum Edge { case left, right, top, bottom }
 
     struct Tail: Equatable {
         var edge: Edge
@@ -107,7 +107,7 @@ struct PixelFrame: View {
 
     private func draw(_ tail: Tail, box: CGRect, context: GraphicsContext) {
         let u = Self.unit
-        let along = tail.edge == .top ? (box.minX, box.maxX) : (box.minY, box.maxY)
+        let along = tail.edge == .top || tail.edge == .bottom ? (box.minX, box.maxX) : (box.minY, box.maxY)
         let tip = min(max(tail.at, along.0 + u * 8), along.1 - u * 8)
         /// A slice `out` pixels past the edge, `half` pixels to each side of the tip.
         func slice(_ out: Int, _ half: Int, _ color: Color) {
@@ -117,6 +117,7 @@ struct PixelFrame: View {
             case .left: CGRect(x: box.minX - CGFloat(out) * u, y: across, width: u, height: length)
             case .right: CGRect(x: box.maxX + CGFloat(out - 1) * u, y: across, width: u, height: length)
             case .top: CGRect(x: across, y: box.minY - CGFloat(out) * u, width: length, height: u)
+            case .bottom: CGRect(x: across, y: box.maxY + CGFloat(out - 1) * u, width: length, height: u)
             }
             context.fill(Path(rect), with: .color(color))
         }

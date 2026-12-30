@@ -112,9 +112,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if succeeded { self.settings.recordLaunch(recipe) }
         }
         island.debugHook?.onOther = { [weak self] parts, dir in
-            // `boat t1 t2`, `lantern t6 t1`
+            // `boat t1 t2`, `lantern t6 t1`, `terminal`
             if parts.count > 2, let kind: OrnamentEffect.Kind = ["boat": .boat, "lantern": .lantern][parts[0]] {
                 self?.ornament?.send(kind, from: parts[1], to: parts[2])
+            } else if parts.first == "terminal" {
+                self?.ornament?.showTerminal()
             } else {
                 self?.notifier.debugCommand(parts, dir: dir)
             }

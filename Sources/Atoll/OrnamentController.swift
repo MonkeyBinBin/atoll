@@ -16,6 +16,10 @@ final class OrnamentState {
     /// Boats and lanterns under way, and who is hopping (art pixels off the ground).
     var marks: [OrnamentEffect.Mark] = []
     var hops: [String: Int] = [:]
+    /// The panel shows the whole terminal card instead of the character's speech bubble.
+    var full = false
+    /// Who is in the middle of a sentence: it nods along.
+    var speaking: String?
     var hovered: String?
     /// The open card's tail, toward the character it's about.
     var tail: PixelFrame.Tail?
@@ -125,7 +129,7 @@ final class OrnamentController: NSObject {
             _ = (model.store.agents, model.isExpanded, settings.ornamentOnTop, settings.islandVisible)
         } then: { $0.applyVisibility() }
         observe { _ = $0.mode } then: { $0.applyCard() }
-        observe { _ in _ = settings.largePanel } then: { $0.placeCard() }
+        observe { [state] _ in _ = (settings.largePanel, state.full) } then: { $0.placeCard() }
         if DemoMode.isOn { startDemoTraffic() }
     }
 
@@ -263,11 +267,12 @@ final class OrnamentController: NSObject {
         // The water only has four frames a second; what travels on it is drawn apart.
         if moving || tick != Self.waveTick { draw() }
         stepEffects()
+        if moving, talking != nil { placeCard() }
         updateTimer()
     }
 
     private func stepEffects() {
-        guard !effects.isEmpty || !state.marks.isEmpty || !state.hops.isEmpty else { return }
+        guard !effects.isEmpty || !state.marks.isEmpty || !state.hops.isEmpty || state.speaking != nil else { return }
         let now = Date()
         var marks: [OrnamentEffect.Mark] = []
         var hops: [String: Int] = [:]
@@ -277,6 +282,7 @@ final class OrnamentController: NSObject {
             if frame.hop > 0 { hops[effect.to] = frame.hop }
             return false
         }
+        if let speaker = state.speaking.flatMap(crew.host), hops[speaker] == nil, tick.isMultiple(of: 2) { hops[speaker] = 1 }
         if state.marks != marks { state.marks = marks }
         if state.hops != hops { state.hops = hops }
     }
@@ -374,7 +380,7 @@ final class OrnamentController: NSObject {
 
     /// The character's square on screen.
     private func screenRect(_ address: String) -> NSRect? {
-        guard let feet = state.layout.feet[address] else { return nil }
+        guard let host = crew.host(of: address), let feet = state.layout.feet[host] else { return nil }
         let scale = CGFloat(state.scale)
         return NSRect(x: window.frame.midX + (feet.x - 8) * scale, y: window.frame.minY - feet.y * scale, width: 16 * scale, height: 16 * scale)
     }
@@ -516,6 +522,7 @@ final class OrnamentController: NSObject {
     private func applyCard() {
         guard !closed else { return }
         let mode = model.mode
+        if case .panel = mode {} else { state.full = false }
         if mode == .collapsed {
             let wasKey = card.isKeyWindow
             card.acceptsKey = false
@@ -536,8 +543,21 @@ final class OrnamentController: NSObject {
         }
     }
 
+    /// Who is talking in a speech bubble; nil while a card is open instead.
+    private var talking: String? {
+        guard !state.full, case .panel(let address) = model.mode, model.store.agent(address) != nil else { return nil }
+        return address
+    }
+
     private func placeCard() {
         guard model.isExpanded else { return }
+        if let talking {
+            // Over the speaker's head, or under its feet when there's no room.
+            let anchor = screenRect(talking) ?? window.frame.insetBy(dx: window.frame.width * 0.4, dy: window.frame.height * 0.4)
+            let frame = beside(anchor, size: CGSize(width: TalkBubble.width, height: cardHeight), above: true, gap: -4)
+            show(frame, tail: .init(edge: frame.midY > anchor.midY ? .bottom : .top, at: anchor.midX - frame.minX))
+            return
+        }
         // Beside the whole atoll (its faded edge may be covered), level with the character it's about.
         var anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
         if case .panel(let address) = model.mode, let rect = screenRect(address) {
@@ -545,19 +565,24 @@ final class OrnamentController: NSObject {
         }
         let screenWidth = window.screen?.visibleFrame.width ?? 1200
         let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width(model), screenWidth - 16), height: cardHeight), above: false)
+        show(frame, tail: .init(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY))
+    }
+
+    /// The open agent's terminal card in place of its speech bubble.
+    func showTerminal() { state.full = true }
+
+    private func show(_ frame: NSRect, tail: PixelFrame.Tail) {
+        let changed = card.frame != frame || state.tail != tail
         if card.frame != frame { card.setFrame(frame, display: true) }
-        let tail = PixelFrame.Tail(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY)
-        if state.tail != tail {
-            state.tail = tail
-            // The shadow follows the frame's outline.
-            DispatchQueue.main.async { [weak self] in self?.card.invalidateShadow() }
-        }
+        if state.tail != tail { state.tail = tail }
+        // The shadow follows the frame's outline.
+        if changed { DispatchQueue.main.async { [weak self] in self?.card.invalidateShadow() } }
     }
 
     /// Above the anchor, or beside it on whichever side has room; always on the ornament's screen.
-    private func beside(_ anchor: NSRect, size: CGSize, above: Bool) -> NSRect {
+    private func beside(_ anchor: NSRect, size: CGSize, above: Bool, gap: CGFloat? = nil) -> NSRect {
         let area = (window.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8) ?? anchor
-        let gap: CGFloat = above ? 10 : 2
+        let gap = gap ?? (above ? 10 : 2)
         var origin: CGPoint
         if above {
             origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + gap)
@@ -578,6 +603,7 @@ final class OrnamentController: NSObject {
                 nonisolated(unsafe) let unsafeEvent = event
                 let handled = MainActor.assumeIsolated {
                     guard let self else { return false }
+                    if self.handleTalkKey(unsafeEvent) { return true }
                     return KeyCommands(model: self.model, settings: self.settings).handle(unsafeEvent, in: self.card)
                 }
                 return handled ? nil : event
@@ -597,6 +623,38 @@ final class OrnamentController: NSObject {
             }
             return event
         }) { clickMonitors.append(local) }
+    }
+
+    /// Keys that mean something else around a speech bubble: esc ends the talk (or folds the terminal card back
+    /// into it), ⌘Y / ⌘N answer, ⌘F needs the terminal card.
+    private func handleTalkKey(_ event: NSEvent) -> Bool {
+        guard event.window === card, case .panel(let address) = model.mode, !model.completionActive else { return false }
+        let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if event.keyCode == 53, flags.isEmpty {
+            // Leaves an input method's composition alone.
+            if (card.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+            if talking != nil {
+                model.collapse()
+                return true
+            }
+            guard model.outputSearch == nil, model.store.agent(address) != nil else { return false }
+            state.full = false
+            return true
+        }
+        guard talking != nil, flags == .command else { return false }
+        switch event.charactersIgnoringModifiers?.lowercased() {
+        case "y", "n":
+            guard let agent = model.store.agent(address), agent.permissionChoices != nil else { return false }
+            let choice: ListAnswer = event.charactersIgnoringModifiers?.lowercased() == "y" ? .allow : .deny
+            model.store.respond(choice, to: address, episode: agent.waitingSince)
+            return true
+        case "f":
+            state.full = true
+            DispatchQueue.main.async { [weak self] in self?.model.openSearch() }
+            return true
+        default:
+            return false
+        }
     }
 
     private func clickedOutside() {
@@ -747,6 +805,18 @@ struct OrnamentCard: View {
     }
 
     var body: some View {
+        if !state.full, case .panel(let address) = model.mode, let agent = model.store.agent(address) {
+            TalkBubble(model: model, state: state, agent: agent)
+                .id(address)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
+                .frame(maxHeight: .infinity, alignment: state.tail?.edge == .bottom ? .bottom : .top)
+                .environment(\.islandAnimating, model.animating)
+        } else {
+            pane
+        }
+    }
+
+    private var pane: some View {
         content
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)

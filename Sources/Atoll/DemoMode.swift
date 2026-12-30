@@ -58,7 +58,7 @@ final class DemoClient: HerdrClient, Sendable {
             (1.6, "t4", Self.status("done", "claude-code", msg: "Added cursor pagination to GET /orders; the old offset param still works.")),
             (2.4, "t3", Self.status("done", "claude-code", msg: "Checkout form validation is done — all 42 tests pass.")),
             (3.2, "t1", Self.status("blocked", "claude-code", kind: "permission")),
-        ] + (DemoMode.crew.contains("t7") ? [(9, "t7", Self.status("done", "codex", msg: "No blocking issues in the cart change."))] : [])
+        ] + (DemoMode.crew.contains("t7") ? [(5, "t6", Self.status("blocked", "claude-code", kind: "question")), (9, "t7", Self.status("done", "codex", msg: "No blocking issues in the cart change."))] : [])
         // herdr-core beats every 15 s; without it the island would go grey after `staleAfter`.
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -182,6 +182,7 @@ enum DemoScreens {
         case "t1": claudePermission
         case "t3": claudeDone
         case "t2": codexWorking
+        case "t6": claudeQuestion
         default: "⏺ Done."
         }
     }
@@ -210,6 +211,25 @@ enum DemoScreens {
         "   3. No",
         "",
         " Esc to cancel · Tab to amend",
+    ].joined(separator: "\n")
+
+    static let claudeQuestion = [
+        "⏺ The cart tests need a database.",
+        "",
+        rule,
+        " ☐ Test database",
+        "",
+        "Which database should the cart tests run against?",
+        "",
+        "❯ 1. SQLite in memory",
+        "     Fast, but a few queries behave differently",
+        "  2. Postgres in Docker",
+        "     Same as production, about 20 s slower",
+        "  3. Type something.",
+        rule,
+        "  4. Chat about this",
+        "",
+        "Enter to select · ↑/↓ to navigate · Esc to cancel",
     ].joined(separator: "\n")
 
     static let claudeDone = [

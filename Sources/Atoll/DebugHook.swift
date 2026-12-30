@@ -238,7 +238,8 @@ final class DebugHook {
     }
 
     private func postKey(_ code: UInt16, command: Bool, shift: Bool = false, option: Bool = false) {
-        guard let panel else { return }
+        // The ornament's panes are in a window of their own.
+        guard let panel = panel?.contentView is OrnamentSurface ? NSApp.keyWindow ?? panel : panel else { return }
         let chars: String = switch code {
         case 18: "1"
         case 19: "2"
