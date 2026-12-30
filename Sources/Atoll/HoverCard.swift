@@ -123,7 +123,8 @@ struct HoverCardView: View {
         }
         .padding(10)
         .frame(width: HoverCardController.width, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.1)))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.white.opacity(0.12)))
+        // The floating atoll puts it in a frame of its own.
+        .background(PaneBox(cornerRadius: 10).fill(Color(white: 0.1).opacity(PaneBox.pixel ? 0 : 1)))
+        .overlay(PaneBox(cornerRadius: 10).strokeBorder(Color.white.opacity(PaneBox.pixel ? 0 : 0.12)))
     }
 }

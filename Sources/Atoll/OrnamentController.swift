@@ -14,6 +14,8 @@ final class OrnamentState {
     var agents: [Agent] = []
     var subAgents: [String: [Agent]] = [:]
     var hovered: String?
+    /// The open card's tail, toward the character it's about.
+    var tail: PixelFrame.Tail?
 }
 
 /// PROTOTYPE (demo mode only): the atoll as a desktop ornament. No frame, see-through around the water, sized by
@@ -55,6 +57,7 @@ final class OrnamentController: NSObject {
         hoverPanel = Self.panel(NSPanel.self, title: "Atoll Hover")
         bubblePanel = Self.panel(NSPanel.self, title: "Atoll Bubble")
         super.init()
+        PaneBox.pixel = true
         placed = settings.ornamentPosition
         window.hasShadow = false
         hoverPanel.ignoresMouseEvents = true
@@ -71,7 +74,7 @@ final class OrnamentController: NSObject {
         surface.onDragEnd = { [weak self] in self?.savePosition() }
         surface.onMenu = { [weak self] in self?.makeMenu() }
 
-        let cardHost = FirstMouseHostingView(rootView: OrnamentCard(model: model) { [weak self] height in
+        let cardHost = FirstMouseHostingView(rootView: OrnamentCard(model: model, state: state) { [weak self] height in
             guard let self, height > 0, height != self.cardHeight else { return }
             self.cardHeight = height
             self.placeCard()
@@ -128,6 +131,7 @@ final class OrnamentController: NSObject {
 
     func tearDown() {
         closed = true
+        PaneBox.pixel = false
         timer?.invalidate()
         removeMonitors()
         hoverTask?.cancel()
@@ -286,7 +290,10 @@ final class OrnamentController: NSObject {
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.state.hovered == agent.address, let anchor = self.screenRect(agent.address) else { return }
             let store = self.model.store
-            let host = NSHostingView(rootView: HoverCardView(agent: agent, store: store, now: Date()).environment(\.colorScheme, .dark))
+            let host = NSHostingView(rootView: HoverCardView(agent: agent, store: store, now: Date())
+                .padding(6)
+                .background(PixelFrame(fill: OrnamentCard.sea))
+                .environment(\.colorScheme, .dark))
             self.hoverPanel.contentView = host
             self.hoverPanel.setFrame(self.beside(anchor, size: host.fittingSize, above: true), display: true)
             self.hoverPanel.orderFrontRegardless()
@@ -370,8 +377,9 @@ final class OrnamentController: NSObject {
 
     private func showBubble(_ address: String) {
         guard bubbleAgent == address, !model.isExpanded, let agent = model.store.agent(address), let anchor = screenRect(address) else { return }
-        func view(_ tailX: CGFloat) -> SpeechBubbleView {
-            SpeechBubbleView(key: address, state: agent.state, detail: agent.displayName, tailX: tailX, animate: settings.animationsEnabled) { [weak self] in
+        func view(_ tailX: CGFloat) -> PixelBubble {
+            PixelBubble(symbol: agent.state.symbol, title: agent.state.fullLabel, detail: agent.displayName,
+                        color: agent.state.color, tailX: tailX) { [weak self] in
                 self?.hideBubble()
                 self?.model.openPanel(address)
             }
@@ -428,12 +436,18 @@ final class OrnamentController: NSObject {
         let screenWidth = window.screen?.visibleFrame.width ?? 1200
         let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width(model), screenWidth - 16), height: cardHeight), above: false)
         if card.frame != frame { card.setFrame(frame, display: true) }
+        let tail = PixelFrame.Tail(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY)
+        if state.tail != tail {
+            state.tail = tail
+            // The shadow follows the frame's outline.
+            DispatchQueue.main.async { [weak self] in self?.card.invalidateShadow() }
+        }
     }
 
     /// Above the anchor, or beside it on whichever side has room; always on the ornament's screen.
     private func beside(_ anchor: NSRect, size: CGSize, above: Bool) -> NSRect {
         let area = (window.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8) ?? anchor
-        let gap: CGFloat = 10
+        let gap: CGFloat = above ? 10 : 2
         var origin: CGPoint
         if above {
             origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + gap)
@@ -574,27 +588,35 @@ struct OrnamentView: View {
     }
 }
 
-/// The pane opened from the ornament: the island's panel, list, launch form or Today on a card of its own.
+/// The pane opened from the ornament: the island's panel, list, launch form or Today in a sand frame.
 struct OrnamentCard: View {
     let model: IslandModel
+    let state: OrnamentState
     let onHeight: (CGFloat) -> Void
 
+    /// Deep water: dark enough for the terminal's colors.
+    static let sea = PixelColor(0x142C3C).color
+    /// Frame and tail around the content, on each side.
+    private static let side = PixelFrame.tailLength + PixelFrame.unit * 3
+
     static func width(_ model: IslandModel) -> CGFloat {
-        if case .panel = model.mode, model.settings.largePanel { return IslandModel.largePanelWidth }
-        return IslandModel.expandedWidth
+        let content = if case .panel = model.mode, model.settings.largePanel { IslandModel.largePanelWidth } else { IslandModel.expandedWidth }
+        return content + side * 2
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 16)
-        let palette = SkyPalette.at(hour: SkyClock.shared.hour(at: Date()))
         content
             .frame(maxWidth: .infinity)
             .fixedSize(horizontal: false, vertical: true)
-            .background(
-                LinearGradient(colors: [palette.seaTop, palette.seaBottom], startPoint: .top, endPoint: .bottom)
-            )
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(Color.white.opacity(0.14)))
+            .buttonStyle(PixelButtonStyle())
+            .menuStyle(.button)
+            .tint(PixelInk.sand)
+            .padding(.horizontal, Self.side)
+            .padding(.vertical, PixelFrame.unit * 3)
+            .background(PixelFrame(
+                fill: Self.sea, tail: state.tail,
+                room: EdgeInsets(top: 0, leading: PixelFrame.tailLength, bottom: 0, trailing: PixelFrame.tailLength)
+            ))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
             .frame(maxHeight: .infinity, alignment: .top)
             .environment(\.colorScheme, .dark)

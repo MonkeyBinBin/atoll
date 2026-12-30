@@ -13,3 +13,4 @@
 ## Comments
 
 - 2026-12-30（agent）：原型完成，只在 `ATOLL_DEMO=1` 開放（`DisplayStyle.ornament`）。場景以低解析度點陣圖繪製後整數倍放大（`OrnamentScene.swift`），視窗、卡片與滑鼠處理在 `OrnamentController.swift`。待使用者確認外觀。正式接上時要移除雙欄視窗（`MainWindow.swift` 與各窗格的 `windowed` 分支）
+- 2026-12-30（agent）：使用者反映卡片與島的樣式不搭。卡片、泡泡、hover 卡改用同一套像素樣式（`PixelUI.swift`）：沙色階梯外框與指向角色的尾巴、像素按鈕／勾選框／輸入框。窗格共用的圓角改走 `PaneBox`，只有環礁模式切成像素邊角，Island 與 Window 外觀不變

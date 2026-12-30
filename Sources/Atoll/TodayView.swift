@@ -69,6 +69,7 @@ struct TodayView: View {
                 }
             }
             .labelsHidden()
+            .panePicker(current: agentChoices.first { $0.address == filter }?.name ?? "All agents")
             .fixedSize()
             .disabled(agentChoices.isEmpty)
             Button("Clear") {
@@ -144,7 +145,7 @@ private struct TimelineRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(Color.white.opacity(hovered && !entry.gone ? 0.08 : 0.04))
         )
         .opacity(entry.gone ? 0.55 : 1)

@@ -174,6 +174,11 @@ final class DebugHook {
                 }
             case "move":
                 if parts.count > 2, let x = Double(parts[1]), let y = Double(parts[2]), let panel {
+                    // Posted moves never reach a tracking area: hand it to the ornament directly.
+                    if let surface = panel.contentView as? OrnamentSurface {
+                        surface.onMove?(CGPoint(x: x, y: surface.bounds.height - y))
+                        break
+                    }
                     panel.acceptsMouseMovedEvents = true
                     if let event = NSEvent.mouseEvent(with: .mouseMoved, location: CGPoint(x: x, y: y), modifierFlags: [],
                                                       timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,

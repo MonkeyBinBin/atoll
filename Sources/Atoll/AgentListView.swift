@@ -74,6 +74,8 @@ struct AgentListView: View {
                          : "↑↓ select · ↩ open · ⌘1–9 jump · esc close")
                         .font(.caption2)
                         .foregroundStyle(.tertiary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
                 PinButton(model: model)
             }
@@ -130,7 +132,7 @@ struct SpaceFilterBar: View {
                                 .lineLimit(1)
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.white.opacity(filter == selected ? 0.18 : 0.05)))
+                                .background(PaneBox().fill(Color.white.opacity(filter == selected ? 0.18 : 0.05)))
                                 .foregroundStyle(filter == selected ? .primary : .secondary)
                         }
                         .buttonStyle(.plain)
@@ -211,7 +213,7 @@ struct SubAgentRow: View {
                     .font(.system(size: 10, weight: .bold))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1)
-                    .background(Capsule().fill(PixelPalette.waiting.color))
+                    .background(PaneBox().fill(PixelPalette.waiting.color))
                     .foregroundStyle(.black)
             }
             Text(needsYou ? duration : "\(agent.state.label) · \(duration)")
@@ -235,12 +237,12 @@ struct SubAgentRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(selected ? Color.white.opacity(0.12)
                       : needsYou ? PixelPalette.waiting.color.opacity(0.12) : Color.white.opacity(0.03))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .strokeBorder(selected ? Color.white.opacity(0.25) : .clear)
         )
         .padding(.leading, Self.indent)
@@ -282,7 +284,7 @@ struct AgentCard: View {
                             .font(.system(size: 10, weight: .bold))
                             .padding(.horizontal, 5)
                             .padding(.vertical, 1)
-                            .background(Capsule().fill(PixelPalette.waiting.color))
+                            .background(PaneBox().fill(PixelPalette.waiting.color))
                             .foregroundStyle(.black)
                     }
                     Spacer(minLength: 4)
@@ -346,11 +348,11 @@ struct AgentCard: View {
         }
         .padding(8)
         .background(
-            RoundedRectangle(cornerRadius: 10)
+            PaneBox(cornerRadius: 10)
                 .fill(selected ? Color.white.opacity(0.12) : Color.white.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            PaneBox(cornerRadius: 10)
                 .strokeBorder(selected ? Color.white.opacity(0.25) : .clear)
         )
         .opacity(agent.state == .exited ? 0.6 : 1)
@@ -443,12 +445,12 @@ struct PermissionButtons: View {
             HStack(spacing: 4) {
                 Text(choice.label)
                 if selected {
-                    Text(shortcut).foregroundStyle(.secondary)
+                    Text(shortcut).opacity(0.6)
                 }
             }
             .font(.system(size: 11, weight: .semibold))
         }
-        .buttonStyle(.bordered)
+        .paneButton(choice == .allow ? .go : .stop, bordered: true)
         .controlSize(.small)
         .tint(choice == .allow ? PixelPalette.done.color : PixelPalette.error.color)
         .disabled(disabled)
@@ -482,9 +484,9 @@ struct QuestionButtons: View {
                     }
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Capsule().fill(tint.opacity(0.16)))
-                    .overlay(Capsule().strokeBorder(tint.opacity(0.35), lineWidth: 1))
-                    .contentShape(Capsule())
+                    .background(PaneBox().fill(tint.opacity(0.16)))
+                    .overlay(PaneBox().strokeBorder(tint.opacity(0.35), lineWidth: 1))
+                    .contentShape(PaneBox())
                 }
                 .buttonStyle(.plain)
                 .disabled(sending)

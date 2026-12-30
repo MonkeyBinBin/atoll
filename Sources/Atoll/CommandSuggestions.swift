@@ -114,8 +114,8 @@ struct CommandSuggestionList: View {
                 if let id = completion.selected?.id { proxy.scrollTo(id) }
             }
         }
-        .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+        .clipShape(PaneBox(cornerRadius: 8))
     }
 
     private func row(_ command: SlashCommand, selected: Bool) -> some View {

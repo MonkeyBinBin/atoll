@@ -100,6 +100,13 @@ struct LaunchFormView: View {
 
     private func has(_ list: [AgentCLI], _ cli: AgentCLI) -> Bool { list.contains { $0.command == cli.command } }
     private var option: LaunchOption { options.first { $0.id == optionID } ?? options[0] }
+    private var spaceTitle: String {
+        switch space {
+        case .selected: store.herdrAppRunning ? "Selected space" : "Last selected space"
+        case .new: "New space…"
+        case .existing(let id): spaces.first { $0.id == id }?.name ?? id
+        }
+    }
     private var taskSupported: Bool { option.taskPassing != .unsupported }
 
     var body: some View {
@@ -126,6 +133,7 @@ struct LaunchFormView: View {
                         ForEach(options) { Text($0.title).tag($0.id) }
                     }
                     .labelsHidden()
+                    .panePicker(current: option.title)
                 }
                 GridRow {
                     label("Folder")
@@ -143,7 +151,7 @@ struct LaunchFormView: View {
                             Divider()
                             Button("Edit…") { NotificationCenter.default.post(name: .atollShowSettings, object: nil) }
                         } label: {
-                            Text(folder.isEmpty ? "Choose a folder" : Format.abbreviatePath(folder))
+                            Text((folder.isEmpty ? "Choose a folder" : Format.abbreviatePath(folder)) + (PaneBox.pixel ? " ▾" : ""))
                                 .lineLimit(1)
                                 .truncationMode(.head)
                         }
@@ -156,7 +164,7 @@ struct LaunchFormView: View {
                               text: $task, axis: .vertical)
                         .disabled(!taskSupported)
                         .lineLimit(2...5)
-                        .textFieldStyle(.roundedBorder)
+                        .paneField()
                         .focused($taskFocused)
                         .commandCompletion(
                             model: model, draft: $task, focused: taskFocused,
@@ -168,14 +176,14 @@ struct LaunchFormView: View {
                     // Herdr's space.new takes no terminal name; without the app, hc run does.
                     let nameUnused = space == .new && store.herdrAppRunning
                     TextField(nameUnused ? "Not used for a new space" : "Optional display name", text: $name)
-                        .textFieldStyle(.roundedBorder)
+                        .paneField()
                         .disabled(nameUnused)
                 }
                 if source != nil {
                     GridRow {
                         label("Worktree")
                         Toggle("New worktree", isOn: Binding(get: { useWorktree }, set: { useWorktree = $0; pendingWorktree = nil }))
-                            .toggleStyle(.checkbox)
+                            .paneCheckbox()
                             .help("Create a separate git worktree on a new branch and start the agent there")
                     }
                     if useWorktree, let plan {
@@ -185,7 +193,7 @@ struct LaunchFormView: View {
                                 get: { branch },
                                 set: { branchText = $0; branchEdited = true }
                             ))
-                            .textFieldStyle(.roundedBorder)
+                            .paneField()
                             .font(.system(size: 12, design: .monospaced))
                         }
                         GridRow {
@@ -210,6 +218,7 @@ struct LaunchFormView: View {
                             Text("New space…").tag(LaunchSpaceChoice.new)
                         }
                         .labelsHidden()
+                        .panePicker(current: spaceTitle)
                         if let note = spaceNote {
                             Text(note)
                                 .font(.system(size: 11))
@@ -222,7 +231,7 @@ struct LaunchFormView: View {
                     GridRow {
                         label("Space name")
                         TextField("Named after the folder", text: $newSpaceName)
-                            .textFieldStyle(.roundedBorder)
+                            .paneField()
                             .help(store.herdrAppRunning ? "Name for the new Herdr space"
                                   : "Name for the new Herdr space; applied when the Herdr app opens")
                     }
@@ -251,7 +260,7 @@ struct LaunchFormView: View {
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.06)))
 
             HStack(spacing: 8) {
                 statusView
@@ -538,7 +547,7 @@ struct LaunchFormView: View {
     private var savePresetRow: some View {
         HStack(spacing: 6) {
             TextField("Preset name", text: $presetName)
-                .textFieldStyle(.roundedBorder)
+                .paneField()
                 .onSubmit(savePreset)
             Button("Save", action: savePreset)
                 .disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty)

@@ -103,6 +103,7 @@ struct AgentPanelView: View {
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
             AgentSprite(agent: agent, store: store, scale: 2)
+                .background(alignment: .bottom) { if PaneBox.pixel { PixelIslet().offset(y: 5) } }
             VStack(alignment: .leading, spacing: 2) {
                 Text(targetLabel)
                     .font(.system(size: 13, weight: .semibold))
@@ -111,9 +112,11 @@ struct AgentPanelView: View {
                     HStack(spacing: 4) {
                         Image(systemName: agent.state.symbol)
                         Text("\(agent.state.fullLabel) · \(Format.duration(since: agent.stateSince, now: context.date))")
+                            .fixedSize()
                         NoOutputLabel(since: agent.noOutputSince, now: context.date)
                         Text("· Last status change \(Format.ago(agent.lastStatusChange, now: context.date))")
                             .foregroundStyle(.secondary)
+                            .lineLimit(1)
                     }
                     .font(.system(size: 11))
                     .foregroundStyle(agent.state.color)
@@ -159,7 +162,7 @@ struct AgentPanelView: View {
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
         .background(
-            RoundedRectangle(cornerRadius: 8)
+            PaneBox(cornerRadius: 8)
                 .fill(Color.white.opacity(headerHovered ? 0.07 : 0))
         )
         .padding(.horizontal, -6)
@@ -227,8 +230,8 @@ struct AgentPanelView: View {
                 scrollRequest: model.searchScrollRequest
             )
             .paneHeight(outputHeight)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .clipShape(PaneBox(cornerRadius: 8))
             // Refreshed output, Messages only flipped, or back from the changes view: match the text as shown.
             .onChange(of: text, initial: true) { _, text in model.outputSearch?.update(text: text) }
             HStack(spacing: 8) {
@@ -239,12 +242,12 @@ struct AgentPanelView: View {
                 if rendered.fromTranscript {
                     Text("Transcript")
                         .padding(.horizontal, 5)
-                        .background(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                        .background(PaneBox().strokeBorder(Color.secondary.opacity(0.6)))
                         .help("The conversation from the agent's session file; turn off Messages only for the terminal screen")
                 } else if panel?.output?.isScreenOnly == true || agent.state == .working || agent.state.isNeedsYou {
                     Text("Screen only")
                         .padding(.horizontal, 5)
-                        .background(Capsule().strokeBorder(Color.secondary.opacity(0.6)))
+                        .background(PaneBox().strokeBorder(Color.secondary.opacity(0.6)))
                 }
                 if !rendered.fromTranscript, let error = panel?.error {
                     Text("Couldn't read output: \(error.message)")
@@ -256,11 +259,11 @@ struct AgentPanelView: View {
                     ProgressView().controlSize(.mini)
                 }
                 Toggle("Messages only", isOn: Binding(get: { settings.messagesOnly }, set: { settings.messagesOnly = $0 }))
-                    .toggleStyle(.checkbox)
+                    .paneCheckbox()
                     .controlSize(.mini)
                     .help("Hide the input box, status lines and mod rows")
                 Toggle("Wrap", isOn: Binding(get: { settings.wrapOutput }, set: { settings.wrapOverride = $0 }))
-                    .toggleStyle(.checkbox)
+                    .paneCheckbox()
                     .controlSize(.mini)
                     .help("Wrap long lines instead of scrolling sideways")
                 Button { settings.adjustFontSize(-1) } label: { Image(systemName: "textformat.size.smaller") }
@@ -319,7 +322,7 @@ struct AgentPanelView: View {
         .font(.system(size: 11))
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.08)))
+        .background(PaneBox(cornerRadius: 6).fill(Color.white.opacity(0.08)))
     }
 
     private func outputText(_ panel: PanelState?) -> String {
@@ -357,7 +360,7 @@ struct AgentPanelView: View {
                 Spacer()
             }
             .padding(10)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
         case .none:
             Text("This session has exited.")
                 .font(.system(size: 12))
@@ -376,7 +379,7 @@ struct AgentPanelView: View {
                     .font(.system(size: 12))
                     .lineLimit(1...5)
                     .padding(8)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.08)))
+                    .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.08)))
                     .focused($inputFocused)
                     .onSubmit(submit)
                     .disabled(inFlight)
@@ -494,7 +497,7 @@ struct AgentPanelView: View {
             }
             .font(.system(size: 11))
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
         } else if let notice = store.queueNotices[agent.address] {
             Label(notice == .dropped ? "Queued message dropped · the agent exited"
                   : "Queued message not sent · another message was still sending; it's back in the box",
@@ -526,7 +529,7 @@ struct AgentPanelView: View {
                         .font(.system(size: 11))
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
-                        .background(Capsule().fill(Color.white.opacity(0.08)))
+                        .background(PaneBox().fill(Color.white.opacity(0.08)))
                     }
                     .buttonStyle(.plain)
                     .disabled(disabled)
@@ -613,6 +616,7 @@ struct AgentPanelView: View {
                 } label: {
                     Label(interrupt.label, systemImage: "stop.circle")
                 }
+                .paneButton(interrupt == .confirming ? .stop : .sand)
                 .tint(interrupt == .confirming ? PixelPalette.error.color : nil)
                 .foregroundStyle(interrupt == .confirming ? PixelPalette.error.color : .primary)
                 .disabled(interrupt == .interrupting)

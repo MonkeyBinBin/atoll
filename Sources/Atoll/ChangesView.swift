@@ -36,8 +36,8 @@ struct ChangesView: View {
                 }
             }
             .paneHeight(height)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.05)))
+            .clipShape(PaneBox(cornerRadius: 8))
             HStack(spacing: 8) {
                 Text(changes.summary.label)
                     .help(changes.summary.help)
@@ -82,7 +82,7 @@ struct ChangesView: View {
         }
         .padding(.vertical, 3)
         .padding(.horizontal, 4)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(changes.expanded.contains(file.path) ? 0.06 : 0)))
+        .background(PaneBox(cornerRadius: 5).fill(Color.white.opacity(changes.expanded.contains(file.path) ? 0.06 : 0)))
         .contentShape(Rectangle())
         .onTapGesture { store.toggleDiff(file) }
     }
