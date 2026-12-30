@@ -39,12 +39,25 @@ struct HotKey: Codable, Equatable {
     }
 }
 
+/// How Atoll shows its agents: the island at the top of the screen, or a regular desktop window.
+enum DisplayStyle: String, CaseIterable {
+    case island, window
+}
+
 /// User preferences, persisted in UserDefaults.
 @MainActor
 @Observable
 final class AppSettings {
     private let defaults: UserDefaults
 
+    var displayStyle: DisplayStyle {
+        didSet {
+            defaults.set(displayStyle.rawValue, forKey: "displayStyle")
+            if displayStyle != oldValue { onDisplayStyleChanged?() }
+        }
+    }
+    @ObservationIgnored var onDisplayStyleChanged: (() -> Void)?
+    /// The island, or the window in window style, is open.
     var islandVisible: Bool { didSet { defaults.set(islandVisible, forKey: "islandVisible") } }
     var showUnreportedTerminals: Bool { didSet { defaults.set(showUnreportedTerminals, forKey: "showUnreportedTerminals") } }
     var animationsEnabled: Bool { didSet { defaults.set(animationsEnabled, forKey: "animationsEnabled") } }
@@ -152,6 +165,7 @@ final class AppSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if defaults === UserDefaults.standard { Self.migrateLegacySettings(into: defaults) }
+        displayStyle = defaults.string(forKey: "displayStyle").flatMap(DisplayStyle.init(rawValue:)) ?? .island
         islandVisible = defaults.object(forKey: "islandVisible") as? Bool ?? true
         showUnreportedTerminals = defaults.bool(forKey: "showUnreportedTerminals")
         animationsEnabled = defaults.object(forKey: "animationsEnabled") as? Bool ?? true

@@ -151,10 +151,10 @@ struct AgentPanelView: View {
             Button {
                 model.escape()
             } label: {
-                Image(systemName: "list.bullet")
+                Image(systemName: model.windowed ? "xmark" : "list.bullet")
             }
             .buttonStyle(.borderless)
-            .help("Back to agent list (esc)")
+            .help(model.windowed ? "Close (esc)" : "Back to agent list (esc)")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -164,19 +164,20 @@ struct AgentPanelView: View {
         )
         .padding(.horizontal, -6)
         .padding(.vertical, -4)
-        // The whole info row collapses the island in one click.
+        // The whole info row collapses the island in one click (the window has nothing to collapse).
         .contentShape(Rectangle())
         .onTapGesture {
+            guard !model.windowed else { return }
             if headerHovered { NSCursor.pop() }
             headerHovered = false
             model.collapse()
         }
         .onHover { inside in
-            guard inside != headerHovered else { return }
+            guard !model.windowed, inside != headerHovered else { return }
             withAnimation(.easeOut(duration: 0.12)) { headerHovered = inside }
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help("Collapse to the island")
+        .help(model.windowed ? "" : "Collapse to the island")
     }
 
     private var targetLabel: String {
@@ -188,6 +189,11 @@ struct AgentPanelView: View {
 
     // MARK: Output
 
+    /// nil = fill the window.
+    private var outputHeight: CGFloat? {
+        model.windowed ? nil : settings.largePanel ? 460 : 220
+    }
+
     @ViewBuilder
     private var outputSection: some View {
         if let changes = store.panel?.changes {
@@ -195,7 +201,7 @@ struct AgentPanelView: View {
                 changes: changes,
                 store: store,
                 font: TerminalFont.font(family: settings.outputFontFamily, size: settings.outputFontSize),
-                height: settings.largePanel ? 460 : 220
+                height: outputHeight
             )
         } else {
             terminalOutput
@@ -220,7 +226,7 @@ struct AgentPanelView: View {
                 searching: model.outputSearch?.query.isEmpty == false,
                 scrollRequest: model.searchScrollRequest
             )
-            .frame(height: settings.largePanel ? 460 : 220)
+            .paneHeight(outputHeight)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             // Refreshed output, Messages only flipped, or back from the changes view: match the text as shown.
@@ -263,13 +269,15 @@ struct AgentPanelView: View {
                 Button { settings.adjustFontSize(1) } label: { Image(systemName: "textformat.size.larger") }
                     .buttonStyle(.borderless)
                     .help("Larger text (⌘+)")
-                Button {
-                    settings.largePanel.toggle()
-                } label: {
-                    Image(systemName: settings.largePanel ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                if !model.windowed {
+                    Button {
+                        settings.largePanel.toggle()
+                    } label: {
+                        Image(systemName: settings.largePanel ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }
+                    .buttonStyle(.borderless)
+                    .help(settings.largePanel ? "Smaller panel" : "Larger panel")
                 }
-                .buttonStyle(.borderless)
-                .help(settings.largePanel ? "Smaller panel" : "Larger panel")
                 Button("Refresh") { store.refreshPanelOutput() }
                     .buttonStyle(.borderless)
             }
@@ -619,7 +627,7 @@ struct AgentPanelView: View {
             if let origin = agent.origin.map(OriginApp.init(origin:)), origin.canActivate {
                 // Started from a terminal outside Herdr: jump back to it.
                 Button {
-                    model.collapse()
+                    if !model.windowed { model.collapse() }
                     origin.activate()
                 } label: {
                     Label("Switch to \(origin.name)", systemImage: "macwindow")

@@ -52,23 +52,40 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Island") {
-                Toggle("Show island", isOn: $settings.islandVisible)
-                Picker("Screen", selection: $settings.displayID) {
-                    Text("Automatic (built-in display)").tag(UInt32(0))
-                    Text("Follow mouse").tag(AppSettings.followMouseDisplay)
-                    ForEach(screens, id: \.id) { screen in
-                        Text(screen.name).tag(screen.id)
-                    }
+            let windowed = settings.displayStyle == .window
+            Section("Display") {
+                Picker("Show Atoll as", selection: $settings.displayStyle) {
+                    Text("Island").tag(DisplayStyle.island)
+                    Text("Window").tag(DisplayStyle.window)
                 }
-                Picker("In full screen", selection: $settings.fullScreenMode) {
-                    Text("Show all").tag(FullScreenMode.showAll)
-                    Text("Attention only").tag(FullScreenMode.attentionOnly)
-                    Text("Hide").tag(FullScreenMode.hide)
+                .pickerStyle(.segmented)
+                Text(windowed
+                     ? "A regular window with a Dock icon. Closing it leaves Atoll running in the menu bar."
+                     : "The dynamic island at the top of the screen.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section(windowed ? "Window" : "Island") {
+                // Only the island has a screen to sit on, a backdrop and characters to bubble.
+                if !windowed {
+                    Toggle("Show island", isOn: $settings.islandVisible)
+                    Picker("Screen", selection: $settings.displayID) {
+                        Text("Automatic (built-in display)").tag(UInt32(0))
+                        Text("Follow mouse").tag(AppSettings.followMouseDisplay)
+                        ForEach(screens, id: \.id) { screen in
+                            Text(screen.name).tag(screen.id)
+                        }
+                    }
+                    Picker("In full screen", selection: $settings.fullScreenMode) {
+                        Text("Show all").tag(FullScreenMode.showAll)
+                        Text("Attention only").tag(FullScreenMode.attentionOnly)
+                        Text("Hide").tag(FullScreenMode.hide)
+                    }
+                    Toggle("Decorations", isOn: $settings.decorations)
+                    Toggle("Speech bubbles", isOn: $settings.speechBubbles)
                 }
                 Toggle("Animations", isOn: $settings.animationsEnabled)
-                Toggle("Decorations", isOn: $settings.decorations)
-                Toggle("Speech bubbles", isOn: $settings.speechBubbles)
                 Toggle("Auto-advance to next waiting agent", isOn: $settings.autoAdvance)
                 Toggle("Change summary when a turn finishes (git)", isOn: $settings.changeSummary)
                 Toggle("Warn when agents share a working tree (git)", isOn: $settings.sharedTreeWarning)
@@ -144,7 +161,7 @@ struct SettingsView: View {
                 Stepper(value: $settings.outputFontSize, in: AppSettings.fontSizeRange, step: 1) {
                     LabeledContent("Size", value: "\(Int(settings.outputFontSize)) pt")
                 }
-                Toggle("Large panel", isOn: $settings.largePanel)
+                if settings.displayStyle == .island { Toggle("Large panel", isOn: $settings.largePanel) }
                 Toggle("Messages only (Claude Code, Codex)", isOn: $settings.messagesOnly)
                 Text("Nerd Font icons need a Nerd Font installed; Automatic picks one when available.")
                     .font(.caption)

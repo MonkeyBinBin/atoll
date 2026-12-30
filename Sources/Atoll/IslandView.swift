@@ -6,12 +6,17 @@ struct IslandView: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
+        // In window style the panes live there: a second copy here would act on the same requests.
+        if !model.windowed { island }
+    }
+
+    private var island: some View {
         let layout = model.layout
         let hasNotch = model.geometry?.hasNotch ?? false
         let expanded = model.isExpanded
         let offline = !model.store.isLive
         let width = expanded ? model.expandedWidth(layout) : layout.collapsedWidth
-        VStack(spacing: 0) {
+        return VStack(spacing: 0) {
             topRow(layout: layout, width: width, expanded: expanded)
                 .frame(height: layout.height)
             if expanded {

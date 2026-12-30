@@ -3,11 +3,12 @@ import AtollCore
 
 /// Development aid, active only when ATOLL_DEBUG_DIR is set: renders the island
 /// view to `<dir>/island.png` (no Screen Recording permission needed) and executes
-/// one-line commands written to `<dir>/cmd`: list | panel <t> | launch | collapse | esc | snap.
+/// one-line commands written to `<dir>/cmd`: list | panel <t> | launch | collapse | esc | snap | style <s>.
 @MainActor
 final class DebugHook {
     private let dir: URL
-    private weak var panel: NSWindow?
+    /// The island, or the window in window style.
+    weak var panel: NSWindow?
     private let model: IslandModel
     private var timer: Timer?
     /// bubble <address>: force a speech bubble for that agent's current state.
@@ -185,6 +186,9 @@ final class DebugHook {
                         try? "focus=\(error.map { "\($0.kind): \($0.message)" } ?? "ok")".write(to: self.dir.appendingPathComponent("focus.txt"), atomically: true, encoding: .utf8)
                     }
                 }
+            case "style":
+                // style <island|window>
+                if parts.count > 1, let style = DisplayStyle(rawValue: parts[1]) { model.settings.displayStyle = style }
             case "large": model.settings.largePanel.toggle()
             case "today": model.openToday()
             case "space": model.setSpaceFilter(SpaceFilter(stored: parts.count > 1 && parts[1] != "all" ? parts[1] : ""))

@@ -17,11 +17,11 @@ struct AgentListView: View {
                 Text(model.store.isLive ? "No agents" : (model.offlineText ?? "Unknown"))
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: model.windowed ? .infinity : nil)
                     .padding(.vertical, 24)
             } else {
                 let ordered = model.listAgents
-                let sections = SpaceGrouping.sections(model.store.agents)
+                let sections = SpaceGrouping.sections(model.listedAgents)
                 let nested = SubAgents.roots(model.store.agents)
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -29,7 +29,7 @@ struct AgentListView: View {
                             VStack(spacing: 4) {
                                 if let sections {
                                     ForEach(sections) { section in
-                                        SpaceHeader(section: section, filtered: model.spaceFilter == section.filter)
+                                        SpaceHeader(section: section, filtered: !model.windowed && model.spaceFilter == section.filter)
                                         ForEach(section.agents) { agent in
                                             card(agent, index: ordered.firstIndex { $0.address == agent.address } ?? 0, now: context.date,
                                                  nested: nested[agent.address] != nil)
@@ -44,8 +44,7 @@ struct AgentListView: View {
                             .padding(8)
                         }
                     }
-                    .frame(maxHeight: 420)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .paneScroll(fills: model.windowed)
                     .onChange(of: model.selection) { _, index in
                         let agents = model.listAgents
                         guard agents.indices.contains(index) else { return }
@@ -70,11 +69,13 @@ struct AgentListView: View {
                 .buttonStyle(.borderless)
                 .help("Today's finished turns")
                 Spacer()
-                Text(model.store.agents.contains { $0.permissionChoices != nil }
-                     ? "↑↓ select · ↩ open · ⌘Y allow · ⌘N deny · esc close"
-                     : "↑↓ select · ↩ open · ⌘1–9 jump · esc close")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                if !model.windowed {
+                    Text(model.store.agents.contains { $0.permissionChoices != nil }
+                         ? "↑↓ select · ↩ open · ⌘Y allow · ⌘N deny · esc close"
+                         : "↑↓ select · ↩ open · ⌘1–9 jump · esc close")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
+                }
                 PinButton(model: model)
             }
             .padding(.horizontal, 12)
@@ -88,15 +89,16 @@ struct AgentListView: View {
     private func card(_ agent: Agent, index: Int, now: Date, nested: Bool) -> some View {
         Group {
             if nested {
-                SubAgentRow(agent: agent, store: model.store, index: index, selected: index == model.selection, now: now)
+                SubAgentRow(agent: agent, store: model.store, index: index, selected: model.isSelected(agent, index: index), now: now)
             } else {
                 AgentCard(
                     agent: agent,
                     store: model.store,
                     index: index,
-                    selected: index == model.selection,
+                    selected: model.isSelected(agent, index: index),
                     now: now,
                     animate: model.animating,
+                    answerKeys: model.mode == .list,
                     onLaunchWorktree: { model.openLaunchInWorktree(for: agent) }
                 )
             }
@@ -106,15 +108,16 @@ struct AgentListView: View {
     }
 }
 
-/// All / each Herdr space / Other: what the collapsed island shows (ticket 42). Tab / ⇧Tab cycles.
+/// All / each Herdr space / Other: what the collapsed island, or the window's list, shows (ticket 42). Tab / ⇧Tab cycles.
 struct SpaceFilterBar: View {
     let model: IslandModel
     let choices: [(SpaceFilter, String)]
 
     var body: some View {
         let selected = model.spaceFilter
+        let place = model.windowed ? "" : " in the collapsed island"
         HStack(spacing: 6) {
-            Text("Island")
+            Text(model.windowed ? "Show" : "Island")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
             ScrollView(.horizontal, showsIndicators: false) {
@@ -133,8 +136,8 @@ struct SpaceFilterBar: View {
                         }
                         .buttonStyle(.plain)
                         .help(filter == .all
-                              ? "Show every agent in the collapsed island"
-                              : "Show only \(name) in the collapsed island; agents elsewhere that need you still show")
+                              ? "Show every agent\(place)"
+                              : "Show only \(name)\(place); agents elsewhere that need you still show")
                     }
                 }
             }
@@ -262,6 +265,8 @@ struct AgentCard: View {
     let selected: Bool
     let now: Date
     let animate: Bool
+    /// ⌘Y / ⌘N answer the selected row: not while the window shows a pane beside the list.
+    var answerKeys = true
     var onLaunchWorktree: (() -> Void)?
 
     var body: some View {
@@ -318,7 +323,7 @@ struct AgentCard: View {
                     WaitingPreviewLabel(preview: preview, lineLimit: agent.permissionChoices == nil ? 1 : 2)
                 }
                 if agent.permissionChoices != nil {
-                    PermissionButtons(agent: agent, store: store, selected: selected)
+                    PermissionButtons(agent: agent, store: store, selected: selected && answerKeys)
                 } else if let choices = agent.questionChoices {
                     QuestionButtons(agent: agent, choices: choices, store: store)
                 } else if let response = store.listAnswers[agent.address] {
@@ -577,11 +582,32 @@ struct NoOutputLabel: View {
     }
 }
 
-/// Keeps the expanded island open when clicking elsewhere (until it's closed on purpose).
+extension View {
+    /// A pane's scrolling content: hugs it up to 420pt in the island, fills the window.
+    @ViewBuilder
+    func paneScroll(fills: Bool) -> some View {
+        if fills {
+            frame(maxHeight: .infinity)
+        } else {
+            frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// A fixed height, or (nil) all the room there is.
+    func paneHeight(_ height: CGFloat?) -> some View {
+        frame(minHeight: height ?? 80, maxHeight: height ?? .infinity)
+    }
+}
+
+/// Keeps the expanded island open when clicking elsewhere (until it's closed on purpose). Not in the window.
 struct PinButton: View {
     @Bindable var model: IslandModel
 
     var body: some View {
+        if !model.windowed { button }
+    }
+
+    private var button: some View {
         Button {
             model.pinned.toggle()
         } label: {

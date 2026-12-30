@@ -8,7 +8,8 @@ struct ChangesView: View {
     let changes: PanelChanges
     let store: AgentStore
     let font: NSFont
-    let height: CGFloat
+    /// nil = all the room there is.
+    let height: CGFloat?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -34,7 +35,7 @@ struct ChangesView: View {
                     }
                 }
             }
-            .frame(height: height)
+            .paneHeight(height)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.05)))
             .clipShape(RoundedRectangle(cornerRadius: 8))
             HStack(spacing: 8) {

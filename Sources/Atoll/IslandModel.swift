@@ -141,7 +141,8 @@ struct IslandLayout: Equatable {
     }
 }
 
-/// UI navigation state for the island: collapsed row, list, panel or launch form.
+/// UI navigation state, shared by the island (collapsed row, list, panel or launch form) and the window, where
+/// the list is always shown and `mode` says what is beside it (`.list` = nothing; never `.collapsed`).
 @MainActor
 @Observable
 final class IslandModel {
@@ -213,6 +214,7 @@ final class IslandModel {
 
     func setSpaceFilter(_ filter: SpaceFilter) {
         settings.islandSpace = filter.stored
+        if windowed { clampSelection() }
     }
 
     var spaceChoices: [(SpaceFilter, String)] {
@@ -237,7 +239,19 @@ final class IslandModel {
     }
 
     /// The list's order (by space when there are spaces); selection and ⌘1–9 index into it.
-    var listAgents: [Agent] { SpaceGrouping.listOrder(store.agents) }
+    var listAgents: [Agent] { SpaceGrouping.listOrder(listedAgents) }
+
+    /// Everyone in the island's list, where the space filter only narrows the collapsed row; the window has no
+    /// such row, so there it narrows the list.
+    var listedAgents: [Agent] {
+        windowed ? SpaceGrouping.islandAgents(store.agents, filter: spaceFilter) : store.agents
+    }
+
+    /// The list row to highlight: beside an open panel in the window, that agent even after the list reorders.
+    func isSelected(_ agent: Agent, index: Int) -> Bool {
+        if windowed, case .panel(let address) = mode { return agent.address == address }
+        return index == selection
+    }
 
     /// Collapsed and nothing to show in full screen: the island steps aside (hotkeys still expand it).
     var hiddenByFullScreen: Bool { mode == .collapsed && collapsedAgents == nil }
@@ -248,8 +262,24 @@ final class IslandModel {
     /// Animations play only when enabled and the island is on screen; otherwise every view shows its
     /// still frame, so idle ticks stop costing CPU.
     var animating: Bool {
-        settings.animationsEnabled && settings.islandVisible && !screenAway && !hiddenByFullScreen
+        settings.animationsEnabled && settings.islandVisible && !screenAway
+            && (windowed ? windowOnScreen : !hiddenByFullScreen)
     }
+
+    /// Window style: some of the window can be seen (not minimized, hidden or fully covered).
+    var windowOnScreen = true
+
+    /// The panes are in the desktop window instead of the island.
+    var windowed: Bool { settings.displayStyle == .window }
+
+    /// `settings.displayStyle` just changed: start over from the new style's resting state.
+    func displayStyleChanged() {
+        store.closePanel()
+        mode = restingMode
+        clampSelection()
+    }
+
+    private var restingMode: Mode { windowed ? .list : .collapsed }
 
     func showsInCollapsedIsland(_ address: String) -> Bool {
         collapsedAgents?.contains { $0.address == address } ?? false
@@ -365,6 +395,7 @@ final class IslandModel {
         self.store = store
         self.settings = settings
         agentCLIs = AgentCLI.merged(custom: settings.customAgentCLIs)
+        mode = restingMode
     }
 
     var isExpanded: Bool { mode != .collapsed }
@@ -391,7 +422,7 @@ final class IslandModel {
     // MARK: Intents
 
     func toggleList() {
-        mode = mode == .collapsed ? .list : .collapsed
+        mode = mode == .collapsed ? .list : restingMode
         clampSelection()
     }
 
@@ -441,9 +472,10 @@ final class IslandModel {
     /// What the form just sent; recorded as a recent launch once the store says it went out.
     var pendingLaunchRecipe: LaunchRecipe?
 
+    /// Back to the collapsed island, or to the list alone in the window.
     func collapse() {
         store.closePanel()
-        mode = .collapsed
+        mode = restingMode
     }
 
     /// Esc: panel / Today → list → collapsed (launch form → collapsed).
@@ -527,7 +559,7 @@ final class IslandModel {
     }
 
     private func clampSelection() {
-        selection = min(max(selection, 0), max(store.agents.count - 1, 0))
+        selection = min(max(selection, 0), max(listedAgents.count - 1, 0))
     }
 
     /// Keep the panel valid if its agent disappears.

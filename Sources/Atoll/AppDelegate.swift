@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: AgentStore!
     private var model: IslandModel!
     private var island: IslandController!
+    /// Only in window style.
+    private var mainWindow: MainWindowController?
     private var menuBar: MenuBarController!
     private var notifier: Notifier!
     private var settingsWindow: NSWindow?
@@ -49,10 +51,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         island = IslandController(model: model, settings: settings, client: client)
         menuBar = MenuBarController(store: store, settings: settings,
                                     openSettings: { [weak self] in self?.showSettings() },
-                                    openToday: { [weak self] in self?.showToday() })
+                                    openToday: { [weak self] in self?.showToday() },
+                                    showWindow: { [weak self] in self?.surface() })
         notifier = Notifier(settings: settings, store: store) { [weak self] address, draft in
-            self?.settings.islandVisible = true
             if let draft { self?.model.draftPrefill[address] = draft }
+            self?.surface()
             self?.model.openPanel(address)
         }
         store.onTransition = { [weak self] agent, from in
@@ -141,7 +144,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         trackChanges { [weak self] in self?.applySettings() }
         trackChanges { [weak self] in self?.validateModel() }
+        settings.onDisplayStyleChanged = { [weak self] in
+            guard let self else { return }
+            model.displayStyleChanged()
+            // Shown in the new style even if the old one was hidden.
+            settings.islandVisible = true
+            // After the Settings picker or menu that changed it is done with its event.
+            DispatchQueue.main.async { [weak self] in self?.applyDisplayStyle() }
+        }
+        if model.windowed { applyDisplayStyle() }
         store.start()
+    }
+
+    /// Dock icon or window clicked open again (window style only: the island has no Dock icon).
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        guard mainWindow != nil else { return true }
+        surface()
+        return false
+    }
+
+    /// Shows the island, or brings the window to the front.
+    private func surface() {
+        settings.islandVisible = true
+        mainWindow?.present()
+    }
+
+    /// Window style is a regular app (Dock icon, menus, a window); island style a menu bar accessory without them.
+    private func applyDisplayStyle() {
+        guard model.windowed != (mainWindow != nil) else { return }
+        let settingsOpen = settingsWindow?.isVisible == true
+        if model.windowed {
+            NSApp.mainMenu = MainMenu.make(settingsTarget: self, settingsAction: #selector(showSettings))
+            NSApp.setActivationPolicy(.regular)
+            let controller = MainWindowController(model: model, settings: settings, client: client)
+            mainWindow = controller
+            island.debugHook?.panel = controller.window
+            surface()
+        } else {
+            mainWindow?.tearDown()
+            mainWindow = nil
+            island.restoreDebugTarget()
+            NSApp.mainMenu = nil
+            NSApp.setActivationPolicy(.accessory)
+        }
+        // Changing the policy can drop the app's windows behind others: keep Settings, where it was changed, in front.
+        if settingsOpen {
+            DispatchQueue.main.async { [weak self] in self?.showSettings() }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -167,12 +216,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.reminderDelay = settings.reminderMinutes > 0 ? TimeInterval(settings.reminderMinutes * 60) : nil
         HotKeyCenter.shared.register(id: 1, settings.listHotKey) { [weak self] in
             guard let self else { return }
-            self.settings.islandVisible = true
-            self.model.toggleList()
+            if let mainWindow = self.mainWindow {
+                mainWindow.toggle()
+            } else {
+                self.settings.islandVisible = true
+                self.model.toggleList()
+            }
         }
         HotKeyCenter.shared.register(id: 2, settings.waitingHotKey) { [weak self] in
             guard let self else { return }
-            self.settings.islandVisible = true
+            self.surface()
             self.model.openEarliestWaiting()
         }
         _ = settings.displayID
@@ -200,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store.herdrAppRunning = DemoMode.isOn || !NSRunningApplication.runningApplications(withBundleIdentifier: Self.herdrBundleID).isEmpty
     }
 
-    private func showSettings() {
+    @objc private func showSettings() {
         if settingsWindow == nil {
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 460, height: 560),
@@ -219,9 +272,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.post(name: .atollSettingsShown, object: nil)
     }
 
-    /// Today's finished turns: an island pane, like the list and the launch form.
+    /// Today's finished turns: a pane, like the list and the launch form.
     private func showToday() {
-        settings.islandVisible = true
+        surface()
         model.openToday()
     }
 }
