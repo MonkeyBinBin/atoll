@@ -257,23 +257,6 @@ extension View {
     }
 }
 
-/// The little sandbar under the character in a panel's header.
-struct PixelIslet: View {
-    var body: some View {
-        Canvas { context, size in
-            func row(_ y: Int, _ width: Int, _ color: Color) {
-                context.fill(Path(CGRect(x: size.width / 2 - CGFloat(width), y: CGFloat(y * 2), width: CGFloat(width * 2), height: 2)),
-                             with: .color(color))
-            }
-            row(0, 13, PixelInk.sandLight)
-            row(1, 17, PixelInk.sandLight)
-            row(2, 19, PixelInk.sand)
-            row(3, 17, PixelInk.sandWet)
-        }
-        .frame(width: 40, height: 8)
-    }
-}
-
 /// An agent speaking up on the floating atoll.
 struct PixelBubble: View {
     let symbol: String

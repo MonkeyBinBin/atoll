@@ -16,7 +16,7 @@ final class OrnamentState {
     /// Boats and lanterns under way, and who is hopping (art pixels off the ground).
     var marks: [OrnamentEffect.Mark] = []
     var hops: [String: Int] = [:]
-    /// The panel shows the whole terminal card instead of the character's speech bubble.
+    /// The panel is on the old computer (`RetroComputer`) instead of in the character's speech bubble.
     var full = false
     /// Who is in the middle of a sentence: it nods along.
     var speaking: String?
@@ -36,6 +36,7 @@ final class OrnamentController: NSObject {
     private let state = OrnamentState()
     private let surface = OrnamentSurface()
     private let card: IslandPanel
+    private let computer: IslandPanel
     private let hoverPanel: NSPanel
     private let bubblePanel: NSPanel
     private var target = OrnamentLayout(islands: [], feet: [:])
@@ -60,6 +61,7 @@ final class OrnamentController: NSObject {
     private var placed: CGPoint?
     private var occlusionObserver: NSObjectProtocol?
     private var filePanelObservers: [NSObjectProtocol] = []
+    private var computerObservers: [NSObjectProtocol] = []
 
     /// The card is above everything, like the island; bubbles and info cards just above the atoll.
     private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
@@ -71,6 +73,7 @@ final class OrnamentController: NSObject {
         self.settings = settings
         window = Self.panel(IslandPanel.self, title: "Atoll Ornament")
         card = Self.panel(IslandPanel.self, title: "Atoll Card")
+        computer = Self.panel(IslandPanel.self, title: "Atoll Computer")
         hoverPanel = Self.panel(NSPanel.self, title: "Atoll Hover")
         bubblePanel = Self.panel(NSPanel.self, title: "Atoll Bubble")
         super.init()
@@ -102,6 +105,23 @@ final class OrnamentController: NSObject {
         cardHost.sizingOptions = []
         card.contentView = cardHost
 
+        let computerHost = FirstMouseHostingView(rootView: RetroComputer(model: model, state: state)
+            .environment(settings).environment(\.herdrClient, client))
+        computerHost.sizingOptions = []
+        computer.contentView = computerHost
+        computer.styleMask.insert(.resizable)
+        computer.minSize = RetroComputer.minSize
+        // Over other apps' windows and the atoll, under the menu bar: it stays while you work elsewhere.
+        computer.level = Self.popupLevel
+        for name in [NSWindow.didMoveNotification, NSWindow.didEndLiveResizeNotification] {
+            computerObservers.append(NotificationCenter.default.addObserver(forName: name, object: computer, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.computer.isVisible else { return }
+                    self.settings.computerFrame = self.computer.frame
+                }
+            })
+        }
+
         occlusionObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
         ) { [weak self] _ in
@@ -129,7 +149,10 @@ final class OrnamentController: NSObject {
             _ = (model.store.agents, model.isExpanded, settings.ornamentOnTop, settings.islandVisible)
         } then: { $0.applyVisibility() }
         observe { _ = $0.mode } then: { $0.applyCard() }
-        observe { [state] _ in _ = (settings.largePanel, state.full) } then: { $0.placeCard() }
+        observe { [state] _ in _ = state.full } then: {
+            $0.applyCard()
+            $0.applyVisibility()
+        }
         if DemoMode.isOn { startDemoTraffic() }
     }
 
@@ -183,9 +206,9 @@ final class OrnamentController: NSObject {
         removeMonitors()
         hoverTask?.cancel()
         bubbleTask?.cancel()
-        filePanelObservers.forEach(NotificationCenter.default.removeObserver)
+        (filePanelObservers + computerObservers).forEach(NotificationCenter.default.removeObserver)
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
-        for panel in [window, card, hoverPanel, bubblePanel] {
+        for panel in [window, card, computer, hoverPanel, bubblePanel] {
             panel.orderOut(nil)
             panel.contentView = nil
         }
@@ -349,7 +372,7 @@ final class OrnamentController: NSObject {
     private func applyVisibility() {
         guard !closed else { return }
         let needed = model.store.agents.contains { $0.state.needsAttention }
-        let raised = settings.ornamentOnTop || needed || model.isExpanded
+        let raised = settings.ornamentOnTop || needed || cardOpen
         let level = raised ? NSWindow.Level.floating : Self.restLevel
         let changed = window.level != level
         if changed { window.level = level }
@@ -389,8 +412,9 @@ final class OrnamentController: NSObject {
         hover(at: nil)
         hideBubble()
         if let agent = agent(at: point) {
+            // With the computer on, it switches to that agent.
             if model.mode == .panel(agent.address) { model.collapse() } else { model.openPanel(agent.address) }
-        } else {
+        } else if !state.full {
             model.toggleList()
         }
     }
@@ -401,7 +425,7 @@ final class OrnamentController: NSObject {
         state.hovered = agent?.address
         hoverTask?.cancel()
         hoverPanel.orderOut(nil)
-        guard let agent, !model.isExpanded else { return }
+        guard let agent, !cardOpen else { return }
         if bubbleAgent == agent.address { hideBubble() }
         let task = DispatchWorkItem { [weak self] in
             guard let self, self.state.hovered == agent.address, let anchor = self.screenRect(agent.address) else { return }
@@ -481,7 +505,7 @@ final class OrnamentController: NSObject {
         let now = Set(agents.filter { $0.state.needsAttention }.map(\.address))
         defer { waiting = now }
         if let shown = bubbleAgent, !now.contains(shown) { hideBubble() }
-        guard settings.speechBubbles, settings.islandVisible, !model.isExpanded,
+        guard settings.speechBubbles, settings.islandVisible, !cardOpen,
               let fresh = agents.first(where: { now.contains($0.address) && !waiting.contains($0.address) }) else { return }
         bubbleAgent = fresh.address
         bubbleTask?.cancel()
@@ -492,7 +516,7 @@ final class OrnamentController: NSObject {
     }
 
     private func showBubble(_ address: String) {
-        guard bubbleAgent == address, !model.isExpanded, let agent = model.store.agent(address), let anchor = screenRect(address) else { return }
+        guard bubbleAgent == address, !cardOpen, let agent = model.store.agent(address), let anchor = screenRect(address) else { return }
         func view(_ tailX: CGFloat) -> PixelBubble {
             PixelBubble(symbol: agent.state.symbol, title: agent.state.fullLabel, detail: agent.displayName,
                         color: agent.state.color, tailX: tailX) { [weak self] in
@@ -519,28 +543,56 @@ final class OrnamentController: NSObject {
 
     // MARK: Card
 
+    /// Something is open at the atoll itself. (The computer stands apart: the atoll goes on as if nothing were open.)
+    private var cardOpen: Bool { model.isExpanded && pane === card }
+
+    /// The window that shows the open pane.
+    private var pane: IslandPanel {
+        if state.full, case .panel = model.mode { return computer }
+        return card
+    }
+
     private func applyCard() {
         guard !closed else { return }
         let mode = model.mode
-        if case .panel = mode {} else { state.full = false }
-        if mode == .collapsed {
-            let wasKey = card.isKeyWindow
-            card.acceptsKey = false
-            card.orderOut(nil)
-            removeMonitors()
-            // We never activated: hand the keyboard back to the app that had it.
-            if wasKey { previousApp?.activate() }
-        } else {
+        if case .panel = mode {} else if state.full { state.full = false }
+        let front = mode == .collapsed ? nil : pane
+        let hadKeyboard = card.isKeyWindow || computer.isKeyWindow
+        if let front {
             hover(at: nil)
             hideBubble()
-            placeCard()
-            card.acceptsKey = true
-            if !card.isKeyWindow {
-                previousApp = NSWorkspace.shared.frontmostApplication
-                card.makeKeyAndOrderFront(nil)
+            if front === computer {
+                if !computer.isVisible { placeComputer() }
+            } else {
+                placeCard()
+            }
+            front.acceptsKey = true
+            if !front.isKeyWindow {
+                if !hadKeyboard { previousApp = NSWorkspace.shared.frontmostApplication }
+                front.makeKeyAndOrderFront(nil)
             }
             installMonitors()
         }
+        for other in [card, computer] where other !== front {
+            other.acceptsKey = false
+            other.orderOut(nil)
+        }
+        if front == nil {
+            removeMonitors()
+            // We never activated: hand the keyboard back to the app that had it.
+            if hadKeyboard { previousApp?.activate() }
+        }
+    }
+
+    /// Where the user left it, else in the middle of the atoll's screen.
+    private func placeComputer() {
+        if let saved = settings.computerFrame, NSScreen.screens.contains(where: { $0.visibleFrame.intersection(saved).width > 120 && $0.visibleFrame.contains(CGPoint(x: $0.visibleFrame.midX, y: saved.maxY - 10)) }) {
+            computer.setFrame(saved, display: true)
+            return
+        }
+        let area = (window.screen ?? NSScreen.main)?.visibleFrame ?? window.frame
+        let size = CGSize(width: min(RetroComputer.defaultSize.width, area.width - 40), height: min(RetroComputer.defaultSize.height, area.height - 40))
+        computer.setFrame(NSRect(x: (area.midX - size.width / 2).rounded(), y: (area.midY - size.height / 2).rounded(), width: size.width, height: size.height), display: true)
     }
 
     /// Who is talking in a speech bubble; nil while a card is open instead.
@@ -550,7 +602,7 @@ final class OrnamentController: NSObject {
     }
 
     private func placeCard() {
-        guard model.isExpanded else { return }
+        guard model.isExpanded, pane === card else { return }
         if let talking {
             // Over the speaker's head, or under its feet when there's no room.
             let anchor = screenRect(talking) ?? window.frame.insetBy(dx: window.frame.width * 0.4, dy: window.frame.height * 0.4)
@@ -558,17 +610,14 @@ final class OrnamentController: NSObject {
             show(frame, tail: .init(edge: frame.midY > anchor.midY ? .bottom : .top, at: anchor.midX - frame.minX))
             return
         }
-        // Beside the whole atoll (its faded edge may be covered), level with the character it's about.
-        var anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
-        if case .panel(let address) = model.mode, let rect = screenRect(address) {
-            anchor = NSRect(x: anchor.minX, y: rect.minY, width: anchor.width, height: rect.height)
-        }
+        // Beside the whole atoll (its faded edge may be covered).
+        let anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
         let screenWidth = window.screen?.visibleFrame.width ?? 1200
-        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width(model), screenWidth - 16), height: cardHeight), above: false)
+        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width, screenWidth - 16), height: cardHeight), above: false)
         show(frame, tail: .init(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY))
     }
 
-    /// The open agent's terminal card in place of its speech bubble.
+    /// The open agent on the computer instead of in its speech bubble.
     func showTerminal() { state.full = true }
 
     private func show(_ frame: NSRect, tail: PixelFrame.Tail) {
@@ -604,7 +653,7 @@ final class OrnamentController: NSObject {
                 let handled = MainActor.assumeIsolated {
                     guard let self else { return false }
                     if self.handleTalkKey(unsafeEvent) { return true }
-                    return KeyCommands(model: self.model, settings: self.settings).handle(unsafeEvent, in: self.card)
+                    return KeyCommands(model: self.model, settings: self.settings).handle(unsafeEvent, in: self.pane)
                 }
                 return handled ? nil : event
             }
@@ -625,20 +674,21 @@ final class OrnamentController: NSObject {
         }) { clickMonitors.append(local) }
     }
 
-    /// Keys that mean something else around a speech bubble: esc ends the talk (or folds the terminal card back
-    /// into it), ⌘Y / ⌘N answer, ⌘F needs the terminal card.
+    /// Keys that mean something else here: esc ends the talk or closes the computer (⌘W too); in a talk ⌘Y / ⌘N
+    /// answer, and ⌘F needs the computer.
     private func handleTalkKey(_ event: NSEvent) -> Bool {
-        guard event.window === card, case .panel(let address) = model.mode, !model.completionActive else { return false }
+        guard event.window === pane, case .panel(let address) = model.mode, !model.completionActive else { return false }
         let flags = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if event.keyCode == 53, flags.isEmpty {
             // Leaves an input method's composition alone.
-            if (card.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
-            if talking != nil {
-                model.collapse()
-                return true
-            }
-            guard model.outputSearch == nil, model.store.agent(address) != nil else { return false }
-            state.full = false
+            if (pane.firstResponder as? NSTextView)?.hasMarkedText() == true { return false }
+            // An open search closes first.
+            guard talking != nil || model.outputSearch == nil else { return false }
+            model.collapse()
+            return true
+        }
+        if state.full, flags == .command, event.charactersIgnoringModifiers?.lowercased() == "w" {
+            model.collapse()
             return true
         }
         guard talking != nil, flags == .command else { return false }
@@ -658,7 +708,7 @@ final class OrnamentController: NSObject {
     }
 
     private func clickedOutside() {
-        guard NSApp.modalWindow == nil, model.isExpanded, !model.pinned else { return }
+        guard NSApp.modalWindow == nil, model.isExpanded, !model.pinned, !state.full else { return }
         model.collapse()
     }
 
@@ -788,7 +838,7 @@ private struct OrnamentTraffic: View {
     }
 }
 
-/// The pane opened from the ornament: the island's panel, list, launch form or Today in a sand frame.
+/// The pane opened from the ornament: the character's speech bubble, or the list, launch form or Today in a sand frame.
 struct OrnamentCard: View {
     let model: IslandModel
     let state: OrnamentState
@@ -799,10 +849,7 @@ struct OrnamentCard: View {
     /// Frame and tail around the content, on each side.
     private static let side = PixelFrame.tailLength + PixelFrame.unit * 3
 
-    static func width(_ model: IslandModel) -> CGFloat {
-        let content = if case .panel = model.mode, model.settings.largePanel { IslandModel.largePanelWidth } else { IslandModel.expandedWidth }
-        return content + side * 2
-    }
+    static let width = IslandModel.expandedWidth + side * 2
 
     var body: some View {
         if !state.full, case .panel(let address) = model.mode, let agent = model.store.agent(address) {
@@ -811,7 +858,7 @@ struct OrnamentCard: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
                 .frame(maxHeight: .infinity, alignment: state.tail?.edge == .bottom ? .bottom : .top)
                 .environment(\.islandAnimating, model.animating)
-        } else {
+        } else if !state.full {
             pane
         }
     }
@@ -843,11 +890,8 @@ struct OrnamentCard: View {
         case .list:
             AgentListView(model: model)
         case .panel(let address):
-            if let agent = model.store.agent(address) {
-                AgentPanelView(model: model, agent: agent).id(address)
-            } else {
-                AgentListView(model: model)
-            }
+            // One that's here talks in a bubble or is on the computer.
+            if model.store.agent(address) == nil { AgentListView(model: model) }
         case .launch:
             LaunchFormView(model: model)
         case .today:

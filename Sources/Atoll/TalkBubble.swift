@@ -88,8 +88,8 @@ struct TalkBubble: View {
         }
         .onDisappear {
             state.speaking = nil
-            // Opened up to the terminal card: what's typed comes along.
-            if state.full, !Self.blank(draft) { model.draftPrefill[agent.address] = draft }
+            // What's typed comes along to the computer, or is there again next time.
+            if !Self.blank(draft) { model.draftPrefill[agent.address] = draft }
         }
         .onChange(of: takesText) { _, takes in if takes { focused = true } }
         .onChange(of: draft) { _, text in model.panelHasDraft = !Self.blank(text) }

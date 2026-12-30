@@ -63,6 +63,8 @@ final class AppSettings {
     var ornamentScale: Int { didSet { defaults.set(ornamentScale, forKey: "ornamentScale") } }
     var ornamentOnTop: Bool { didSet { defaults.set(ornamentOnTop, forKey: "ornamentOnTop") } }
     var ornamentPosition: CGPoint? { didSet { defaults.set(ornamentPosition.map { [$0.x, $0.y] }, forKey: "ornamentPosition") } }
+    /// The old computer's frame, as the user left it.
+    var computerFrame: CGRect? { didSet { defaults.set(computerFrame.map { [$0.minX, $0.minY, $0.width, $0.height] }, forKey: "computerFrame") } }
     /// The island, or the window in window style, is open.
     var islandVisible: Bool { didSet { defaults.set(islandVisible, forKey: "islandVisible") } }
     var showUnreportedTerminals: Bool { didSet { defaults.set(showUnreportedTerminals, forKey: "showUnreportedTerminals") } }
@@ -175,6 +177,7 @@ final class AppSettings {
         ornamentScale = min(max(defaults.object(forKey: "ornamentScale") as? Int ?? 3, 2), 4)
         ornamentOnTop = defaults.bool(forKey: "ornamentOnTop")
         ornamentPosition = (defaults.array(forKey: "ornamentPosition") as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
+        computerFrame = (defaults.array(forKey: "computerFrame") as? [Double]).flatMap { $0.count == 4 ? CGRect(x: $0[0], y: $0[1], width: $0[2], height: $0[3]) : nil }
         islandVisible = defaults.object(forKey: "islandVisible") as? Bool ?? true
         showUnreportedTerminals = defaults.bool(forKey: "showUnreportedTerminals")
         animationsEnabled = defaults.object(forKey: "animationsEnabled") as? Bool ?? true

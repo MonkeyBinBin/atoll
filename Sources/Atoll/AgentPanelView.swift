@@ -5,6 +5,8 @@ import SwiftUI
 struct AgentPanelView: View {
     @Bindable var model: IslandModel
     let agent: Agent
+    /// On the floating atoll's old computer, which has its own title bar and size.
+    var computer = false
     @Environment(AppSettings.self) private var settings
     @State private var draft = ""
     @State private var focusError: HerdrError?
@@ -16,13 +18,36 @@ struct AgentPanelView: View {
     private var store: AgentStore { model.store }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            header
-            outputSection
-            replySection
-            footer
+        Group {
+            if computer {
+                VStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        header
+                        outputSection
+                        replySection
+                    }
+                    .modifier(TubeScreen())
+                    HStack(spacing: 12) {
+                        PowerLight(state: agent.state)
+                        footer
+                    }
+                    .padding(.horizontal, 4)
+                    .environment(\.colorScheme, .light)
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    outputSection
+                    replySection
+                    footer
+                }
+                .padding(14)
+            }
         }
-        .padding(14)
+        .onDisappear {
+            // Closed or on to another agent: what's typed is there again next time.
+            if computer, !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { model.draftPrefill[agent.address] = draft }
+        }
         .onAppear {
             inputFocused = agent.replyMode.isText || agent.replyMode == .textAndKeys
             model.panelHasDraft = false
@@ -102,12 +127,13 @@ struct AgentPanelView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            AgentSprite(agent: agent, store: store, scale: 2)
-                .background(alignment: .bottom) { if PaneBox.pixel { PixelIslet().offset(y: 5) } }
+            if !computer { AgentSprite(agent: agent, store: store, scale: 2) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(targetLabel)
-                    .font(.system(size: 13, weight: .semibold))
-                    .lineLimit(1)
+                if !computer {
+                    Text(targetLabel)
+                        .font(.system(size: 13, weight: .semibold))
+                        .lineLimit(1)
+                }
                 TimelineView(.periodic(from: .now, by: 1)) { context in
                     HStack(spacing: 4) {
                         Image(systemName: agent.state.symbol)
@@ -149,15 +175,17 @@ struct AgentPanelView: View {
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
             }
-            PinButton(model: model)
+            if !computer { PinButton(model: model) }
             doneBell
-            Button {
-                model.escape()
-            } label: {
-                Image(systemName: model.windowed ? "xmark" : "list.bullet")
+            if !computer {
+                Button {
+                    model.escape()
+                } label: {
+                    Image(systemName: model.windowed ? "xmark" : "list.bullet")
+                }
+                .buttonStyle(.borderless)
+                .help(model.windowed ? "Close (esc)" : "Back to agent list (esc)")
             }
-            .buttonStyle(.borderless)
-            .help(model.windowed ? "Close (esc)" : "Back to agent list (esc)")
         }
         .padding(.horizontal, 6)
         .padding(.vertical, 4)
@@ -170,17 +198,17 @@ struct AgentPanelView: View {
         // The whole info row collapses the island in one click (the window has nothing to collapse).
         .contentShape(Rectangle())
         .onTapGesture {
-            guard !model.windowed else { return }
+            guard !ownWindow else { return }
             if headerHovered { NSCursor.pop() }
             headerHovered = false
             model.collapse()
         }
         .onHover { inside in
-            guard !model.windowed, inside != headerHovered else { return }
+            guard !ownWindow, inside != headerHovered else { return }
             withAnimation(.easeOut(duration: 0.12)) { headerHovered = inside }
             if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
         }
-        .help(model.windowed ? "" : "Collapse to the island")
+        .help(ownWindow ? "" : "Collapse to the island")
     }
 
     private var targetLabel: String {
@@ -194,8 +222,11 @@ struct AgentPanelView: View {
 
     /// nil = fill the window.
     private var outputHeight: CGFloat? {
-        model.windowed ? nil : settings.largePanel ? 460 : 220
+        ownWindow ? nil : settings.largePanel ? 460 : 220
     }
+
+    /// In a window the user sizes, rather than on the island.
+    private var ownWindow: Bool { model.windowed || computer }
 
     @ViewBuilder
     private var outputSection: some View {
@@ -272,7 +303,7 @@ struct AgentPanelView: View {
                 Button { settings.adjustFontSize(1) } label: { Image(systemName: "textformat.size.larger") }
                     .buttonStyle(.borderless)
                     .help("Larger text (⌘+)")
-                if !model.windowed {
+                if !ownWindow {
                     Button {
                         settings.largePanel.toggle()
                     } label: {
@@ -631,7 +662,7 @@ struct AgentPanelView: View {
             if let origin = agent.origin.map(OriginApp.init(origin:)), origin.canActivate {
                 // Started from a terminal outside Herdr: jump back to it.
                 Button {
-                    if !model.windowed { model.collapse() }
+                    if !ownWindow { model.collapse() }
                     origin.activate()
                 } label: {
                     Label("Switch to \(origin.name)", systemImage: "macwindow")
