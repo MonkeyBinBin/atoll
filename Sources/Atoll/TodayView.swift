@@ -69,7 +69,6 @@ struct TodayView: View {
                 }
             }
             .labelsHidden()
-            .panePicker(current: agentChoices.first { $0.address == filter }?.name ?? "All agents")
             .fixedSize()
             .disabled(agentChoices.isEmpty)
             Button("Clear") {

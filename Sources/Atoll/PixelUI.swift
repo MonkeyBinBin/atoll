@@ -58,15 +58,16 @@ enum PixelInk {
     static let sand = PixelColor(0xE9B27A).color
     static let sandWet = PixelColor(0xB97A55).color
     static let cream = PixelColor(0xFFF8EC).color
+    static let bark = PixelColor(0x8A5430).color
 }
 
 /// A frame drawn in art pixels, with an optional tail pointing at whoever it belongs to.
 struct PixelFrame: View {
-    enum Edge { case left, right, top, bottom }
+    enum Edge { case top, bottom }
 
     struct Tail: Equatable {
         var edge: Edge
-        /// Distance of the tip along that edge, from the top or left.
+        /// Distance of the tip along that edge, from the left.
         var at: CGFloat
     }
 
@@ -107,15 +108,12 @@ struct PixelFrame: View {
 
     private func draw(_ tail: Tail, box: CGRect, context: GraphicsContext) {
         let u = Self.unit
-        let along = tail.edge == .top || tail.edge == .bottom ? (box.minX, box.maxX) : (box.minY, box.maxY)
-        let tip = min(max(tail.at, along.0 + u * 8), along.1 - u * 8)
+        let tip = min(max(tail.at, box.minX + u * 8), box.maxX - u * 8)
         /// A slice `out` pixels past the edge, `half` pixels to each side of the tip.
         func slice(_ out: Int, _ half: Int, _ color: Color) {
             guard half >= 0 else { return }
             let across = tip - (CGFloat(half) + 0.5) * u, length = CGFloat(half * 2 + 1) * u
             let rect = switch tail.edge {
-            case .left: CGRect(x: box.minX - CGFloat(out) * u, y: across, width: u, height: length)
-            case .right: CGRect(x: box.maxX + CGFloat(out - 1) * u, y: across, width: u, height: length)
             case .top: CGRect(x: across, y: box.minY - CGFloat(out) * u, width: length, height: u)
             case .bottom: CGRect(x: across, y: box.maxY + CGFloat(out - 1) * u, width: length, height: u)
             }
@@ -215,6 +213,11 @@ struct PixelCheckboxStyle: ToggleStyle {
     }
 }
 
+extension Color {
+    /// Warnings as text: the palette's yellow can't be read on paper.
+    static var paneWarning: Color { PaneBox.pixel ? PixelColor(0x9A5B00).color : PixelPalette.waiting.color }
+}
+
 extension View {
     /// A pixel button on the floating atoll; elsewhere the system's, `bordered` when asked.
     @ViewBuilder
@@ -249,7 +252,7 @@ extension View {
             textFieldStyle(.plain)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 5)
-                .background(PaneBox(cornerRadius: 5).fill(Color.black.opacity(0.3)))
+                .background(PaneBox(cornerRadius: 5).fill(Color.white))
                 .overlay(PaneBox(cornerRadius: 5).strokeBorder(PixelInk.sandWet.opacity(0.7), lineWidth: 2))
         } else {
             textFieldStyle(.roundedBorder)

@@ -10,7 +10,7 @@ struct NoticeBoard: View {
     private static let posts: CGFloat = 30
     private static let wood = PixelColor(0xB9793F).color
     private static let woodLight = PixelColor(0xD39A5A).color
-    private static let woodDark = PixelColor(0x8A5430).color
+    private static let woodDark = PixelInk.bark
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {

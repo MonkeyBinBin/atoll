@@ -21,7 +21,7 @@ final class OrnamentState {
     /// Who is in the middle of a sentence: it nods along.
     var speaking: String?
     var hovered: String?
-    /// The open card's tail, toward the character it's about.
+    /// The speech bubble's tail, toward whoever is talking.
     var tail: PixelFrame.Tail?
 }
 
@@ -613,14 +613,14 @@ final class OrnamentController: NSObject {
         // Beside the whole atoll (its faded edge may be covered).
         let anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
         let screenWidth = window.screen?.visibleFrame.width ?? 1200
-        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.showsBoard(model) ? NoticeBoard.width : OrnamentCard.width, screenWidth - 16), height: cardHeight), above: false)
-        show(frame, tail: .init(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY))
+        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width(model), screenWidth - 16), height: cardHeight), above: false)
+        show(frame, tail: nil)
     }
 
     /// The open agent on the computer instead of in its speech bubble.
     func showTerminal() { state.full = true }
 
-    private func show(_ frame: NSRect, tail: PixelFrame.Tail) {
+    private func show(_ frame: NSRect, tail: PixelFrame.Tail?) {
         let changed = card.frame != frame || state.tail != tail
         if card.frame != frame { card.setFrame(frame, display: true) }
         if state.tail != tail { state.tail = tail }
@@ -838,70 +838,48 @@ private struct OrnamentTraffic: View {
     }
 }
 
-/// The pane opened from the ornament: the character's speech bubble, the notice board, or the launch form or Today in a sand frame.
+/// What opens beside the ornament: a character's speech bubble, the notice board, the recruiting scroll or the
+/// ship's log. (The full panel is on the `RetroComputer`, in a window of its own.)
 struct OrnamentCard: View {
     let model: IslandModel
     let state: OrnamentState
     let onHeight: (CGFloat) -> Void
 
-    /// Deep water: dark enough for the terminal's colors.
+    /// Deep water, behind the hover card.
     static let sea = PixelColor(0x142C3C).color
-    /// Frame and tail around the content, on each side.
-    private static let side = PixelFrame.tailLength + PixelFrame.unit * 3
 
-    static let width = IslandModel.expandedWidth + side * 2
-
-    /// The list; also for a panel whose agent is gone.
-    static func showsBoard(_ model: IslandModel) -> Bool {
-        if case .panel(let address) = model.mode { return model.store.agent(address) == nil }
-        return model.mode == .list
-    }
-
-    var body: some View {
-        if !state.full, case .panel(let address) = model.mode, let agent = model.store.agent(address) {
-            TalkBubble(model: model, state: state, agent: agent)
-                .id(address)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
-                .frame(maxHeight: .infinity, alignment: state.tail?.edge == .bottom ? .bottom : .top)
-                .environment(\.islandAnimating, model.animating)
-        } else if Self.showsBoard(model) {
-            NoticeBoard(model: model)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
-                .frame(maxHeight: .infinity, alignment: .top)
-                .environment(\.islandAnimating, model.animating)
-        } else if !state.full {
-            pane
+    static func width(_ model: IslandModel) -> CGFloat {
+        switch model.mode {
+        case .launch: RecruitScroll.width
+        case .today: ShipLog.width
+        case .collapsed, .list, .panel: NoticeBoard.width
         }
     }
 
-    private var pane: some View {
+    var body: some View {
         content
-            .frame(maxWidth: .infinity)
-            .fixedSize(horizontal: false, vertical: true)
-            .buttonStyle(PixelButtonStyle())
-            .menuStyle(.button)
-            .tint(PixelInk.sand)
-            .padding(.horizontal, Self.side)
-            .padding(.vertical, PixelFrame.unit * 3)
-            .background(PixelFrame(
-                fill: Self.sea, tail: state.tail,
-                room: EdgeInsets(top: 0, leading: PixelFrame.tailLength, bottom: 0, trailing: PixelFrame.tailLength)
-            ))
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .environment(\.colorScheme, .dark)
+            .frame(maxHeight: .infinity, alignment: state.tail?.edge == .bottom ? .bottom : .top)
             .environment(\.islandAnimating, model.animating)
     }
 
     @ViewBuilder
     private var content: some View {
         switch model.mode {
-        case .collapsed, .list, .panel:
+        case .collapsed:
             EmptyView()
+        case .list:
+            NoticeBoard(model: model)
+        case .panel(let address):
+            if let agent = model.store.agent(address) {
+                if !state.full { TalkBubble(model: model, state: state, agent: agent).id(address) }
+            } else {
+                NoticeBoard(model: model)
+            }
         case .launch:
-            LaunchFormView(model: model)
+            RecruitScroll(model: model)
         case .today:
-            TodayView(model: model)
+            ShipLog(model: model)
         }
     }
 }

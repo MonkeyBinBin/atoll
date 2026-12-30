@@ -41,6 +41,7 @@ struct LaunchFormView: View {
     @Bindable var model: IslandModel
     @Environment(AppSettings.self) private var settings
     @Environment(\.herdrClient) private var client
+    @Environment(\.colorScheme) private var colorScheme
 
     /// Agent CLIs from `model.agentCLIs` (the catalog and Settings) found on this Mac.
     @State private var installed: [AgentCLI] = []
@@ -112,7 +113,7 @@ struct LaunchFormView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Launch agent").font(.system(size: 13, weight: .semibold))
+                Text(PaneBox.pixel ? "Crew wanted" : "Launch agent").font(.system(size: PaneBox.pixel ? 16 : 13, weight: PaneBox.pixel ? .heavy : .semibold))
                 Spacer()
                 recentMenu
                 presetMenu
@@ -129,11 +130,14 @@ struct LaunchFormView: View {
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
                 GridRow {
                     label("Tool")
-                    Picker("", selection: Binding(get: { optionID }, set: { optionID = $0; restoreNotes = [] })) {
-                        ForEach(options) { Text($0.title).tag($0.id) }
+                    if PaneBox.pixel {
+                        RecruitPicker(options: options, selected: option.id, store: store) { optionID = $0; restoreNotes = [] }
+                    } else {
+                        Picker("", selection: Binding(get: { optionID }, set: { optionID = $0; restoreNotes = [] })) {
+                            ForEach(options) { Text($0.title).tag($0.id) }
+                        }
+                        .labelsHidden()
                     }
-                    .labelsHidden()
-                    .panePicker(current: option.title)
                 }
                 GridRow {
                     label("Folder")
@@ -248,19 +252,19 @@ struct LaunchFormView: View {
                 ForEach(restoreNotes, id: \.self) { note in
                     Text(note)
                         .font(.system(size: 11))
-                        .foregroundStyle(PixelPalette.waiting.color)
+                        .foregroundStyle(Color.paneWarning)
                         .lineLimit(2)
                 }
                 if let plan {
                     Text("From HEAD \(plan.source.shortHead)" + (plan.source.dirty ? " · uncommitted changes in the repo won't be carried over" : ""))
                         .font(.system(size: 11))
-                        .foregroundStyle(plan.source.dirty ? PixelPalette.waiting.color : .secondary)
+                        .foregroundStyle(plan.source.dirty ? Color.paneWarning : .secondary)
                         .lineLimit(2)
                 }
             }
             .padding(8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PaneBox(cornerRadius: 8).fill(Color.white.opacity(0.06)))
+            .background(PaneBox(cornerRadius: 8).fill(colorScheme == .dark ? Color.white.opacity(0.06) : PixelInk.sandLight.opacity(0.6)))
 
             HStack(spacing: 8) {
                 statusView
