@@ -613,7 +613,7 @@ final class OrnamentController: NSObject {
         // Beside the whole atoll (its faded edge may be covered).
         let anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
         let screenWidth = window.screen?.visibleFrame.width ?? 1200
-        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width, screenWidth - 16), height: cardHeight), above: false)
+        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.showsBoard(model) ? NoticeBoard.width : OrnamentCard.width, screenWidth - 16), height: cardHeight), above: false)
         show(frame, tail: .init(edge: frame.midX < anchor.midX ? .right : .left, at: frame.maxY - anchor.midY))
     }
 
@@ -838,7 +838,7 @@ private struct OrnamentTraffic: View {
     }
 }
 
-/// The pane opened from the ornament: the character's speech bubble, or the list, launch form or Today in a sand frame.
+/// The pane opened from the ornament: the character's speech bubble, the notice board, or the launch form or Today in a sand frame.
 struct OrnamentCard: View {
     let model: IslandModel
     let state: OrnamentState
@@ -851,12 +851,23 @@ struct OrnamentCard: View {
 
     static let width = IslandModel.expandedWidth + side * 2
 
+    /// The list; also for a panel whose agent is gone.
+    static func showsBoard(_ model: IslandModel) -> Bool {
+        if case .panel(let address) = model.mode { return model.store.agent(address) == nil }
+        return model.mode == .list
+    }
+
     var body: some View {
         if !state.full, case .panel(let address) = model.mode, let agent = model.store.agent(address) {
             TalkBubble(model: model, state: state, agent: agent)
                 .id(address)
                 .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
                 .frame(maxHeight: .infinity, alignment: state.tail?.edge == .bottom ? .bottom : .top)
+                .environment(\.islandAnimating, model.animating)
+        } else if Self.showsBoard(model) {
+            NoticeBoard(model: model)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
+                .frame(maxHeight: .infinity, alignment: .top)
                 .environment(\.islandAnimating, model.animating)
         } else if !state.full {
             pane
@@ -885,13 +896,8 @@ struct OrnamentCard: View {
     @ViewBuilder
     private var content: some View {
         switch model.mode {
-        case .collapsed:
+        case .collapsed, .list, .panel:
             EmptyView()
-        case .list:
-            AgentListView(model: model)
-        case .panel(let address):
-            // One that's here talks in a bubble or is on the computer.
-            if model.store.agent(address) == nil { AgentListView(model: model) }
         case .launch:
             LaunchFormView(model: model)
         case .today:
