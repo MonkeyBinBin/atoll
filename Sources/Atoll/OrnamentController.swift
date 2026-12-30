@@ -46,7 +46,11 @@ final class OrnamentController: NSObject {
     /// The bottom center where the user dragged it; nil = never moved.
     private var placed: CGPoint?
     private var occlusionObserver: NSObjectProtocol?
+    private var filePanelObservers: [NSObjectProtocol] = []
 
+    /// The card is above everything, like the island; bubbles and info cards just above the atoll.
+    private static let cardLevel = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
+    private static let popupLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
     private static let restLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
 
     init(model: IslandModel, settings: AppSettings, client: HerdrClient) {
@@ -61,6 +65,9 @@ final class OrnamentController: NSObject {
         placed = settings.ornamentPosition
         window.hasShadow = false
         hoverPanel.ignoresMouseEvents = true
+        card.level = Self.cardLevel
+        hoverPanel.level = Self.popupLevel
+        bubblePanel.level = Self.popupLevel
 
         let host = NSHostingView(rootView: OrnamentView(state: state, model: model))
         host.sizingOptions = []
@@ -90,6 +97,16 @@ final class OrnamentController: NSObject {
                 let visible = self.window.occlusionState.contains(.visible)
                 if self.model.windowOnScreen != visible { self.model.windowOnScreen = visible }
             }
+        }
+        // The launch form's Finder dialog must not open underneath the card.
+        for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification] {
+            filePanelObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                guard note.object is NSSavePanel else { return }
+                // Once a closing dialog is no longer modal.
+                DispatchQueue.main.async { [weak self] in
+                    self?.card.level = NSApp.modalWindow is NSSavePanel ? .normal : Self.cardLevel
+                }
+            })
         }
         // Each observes only what it names: the work itself reads and writes the scene, which changes every tick.
         observe { model in
@@ -136,6 +153,7 @@ final class OrnamentController: NSObject {
         removeMonitors()
         hoverTask?.cancel()
         bubbleTask?.cancel()
+        filePanelObservers.forEach(NotificationCenter.default.removeObserver)
         if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
         for panel in [window, card, hoverPanel, bubblePanel] {
             panel.orderOut(nil)
@@ -236,10 +254,11 @@ final class OrnamentController: NSObject {
         let needed = model.store.agents.contains { $0.state.needsAttention }
         let raised = settings.ornamentOnTop || needed || model.isExpanded
         let level = raised ? NSWindow.Level.floating : Self.restLevel
-        if window.level != level { window.level = level }
+        let changed = window.level != level
+        if changed { window.level = level }
         if settings.islandVisible {
             // Never key: raising it must not take the keyboard.
-            if !window.isVisible || raised { window.orderFrontRegardless() }
+            if !window.isVisible || (changed && raised) { window.orderFrontRegardless() }
         } else {
             model.collapse()
             window.orderOut(nil)
