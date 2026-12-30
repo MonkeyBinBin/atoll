@@ -114,6 +114,13 @@ final class DebugHook {
             case "hour":
                 // hour <0-24> | hour off: pin the backdrop's time of day
                 SkyClock.shared.overrideHour = parts.count > 1 ? Double(parts[1]) : nil
+            case "snapwin":
+                // snapwin <name> <title...>: snapshot one of our windows by its title
+                if parts.count > 2, let window = NSApp.windows.first(where: { $0.title == parts[2...].joined(separator: " ") }) {
+                    snapshot(window: window, name: parts[1])
+                    try? "frame=\(window.frame) level=\(window.level.rawValue) visible=\(window.isVisible) key=\(window.isKeyWindow)"
+                        .write(to: dir.appendingPathComponent("\(parts[1]).txt"), atomically: true, encoding: .utf8)
+                }
             case "snapbubble":
                 if let bubble = NSApp.windows.first(where: { $0.isVisible && $0.contentView is FirstMouseHostingView<SpeechBubbleView> }) {
                     snapshot(window: bubble, name: "bubble")
@@ -187,7 +194,7 @@ final class DebugHook {
                     }
                 }
             case "style":
-                // style <island|window>
+                // style <island|window|ornament>
                 if parts.count > 1, let style = DisplayStyle(rawValue: parts[1]) { model.settings.displayStyle = style }
             case "large": model.settings.largePanel.toggle()
             case "today": model.openToday()

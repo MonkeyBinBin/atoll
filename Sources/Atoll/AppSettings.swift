@@ -42,6 +42,8 @@ struct HotKey: Codable, Equatable {
 /// How Atoll shows its agents: the island at the top of the screen, or a regular desktop window.
 enum DisplayStyle: String, CaseIterable {
     case island, window
+    /// PROTOTYPE, offered in demo mode only: a frameless atoll floating on the desktop.
+    case ornament
 }
 
 /// User preferences, persisted in UserDefaults.
@@ -57,6 +59,10 @@ final class AppSettings {
         }
     }
     @ObservationIgnored var onDisplayStyleChanged: (() -> Void)?
+    /// The ornament's points per art pixel (2 / 3 / 4), whether it stays above other windows, and its bottom center.
+    var ornamentScale: Int { didSet { defaults.set(ornamentScale, forKey: "ornamentScale") } }
+    var ornamentOnTop: Bool { didSet { defaults.set(ornamentOnTop, forKey: "ornamentOnTop") } }
+    var ornamentPosition: CGPoint? { didSet { defaults.set(ornamentPosition.map { [$0.x, $0.y] }, forKey: "ornamentPosition") } }
     /// The island, or the window in window style, is open.
     var islandVisible: Bool { didSet { defaults.set(islandVisible, forKey: "islandVisible") } }
     var showUnreportedTerminals: Bool { didSet { defaults.set(showUnreportedTerminals, forKey: "showUnreportedTerminals") } }
@@ -166,6 +172,9 @@ final class AppSettings {
         self.defaults = defaults
         if defaults === UserDefaults.standard { Self.migrateLegacySettings(into: defaults) }
         displayStyle = defaults.string(forKey: "displayStyle").flatMap(DisplayStyle.init(rawValue:)) ?? .island
+        ornamentScale = min(max(defaults.object(forKey: "ornamentScale") as? Int ?? 3, 2), 4)
+        ornamentOnTop = defaults.bool(forKey: "ornamentOnTop")
+        ornamentPosition = (defaults.array(forKey: "ornamentPosition") as? [Double]).flatMap { $0.count == 2 ? CGPoint(x: $0[0], y: $0[1]) : nil }
         islandVisible = defaults.object(forKey: "islandVisible") as? Bool ?? true
         showUnreportedTerminals = defaults.bool(forKey: "showUnreportedTerminals")
         animationsEnabled = defaults.object(forKey: "animationsEnabled") as? Bool ?? true

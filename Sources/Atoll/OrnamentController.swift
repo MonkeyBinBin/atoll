@@ -1,0 +1,623 @@
+import AppKit
+import AtollCore
+import SwiftUI
+
+/// What the floating atoll shows right now.
+@MainActor
+@Observable
+final class OrnamentState {
+    var image: CGImage?
+    /// Canvas size in art pixels, and points per art pixel.
+    var size: CGSize = .zero
+    var scale = 3
+    var layout = OrnamentLayout(islands: [], feet: [:])
+    var agents: [Agent] = []
+    var subAgents: [String: [Agent]] = [:]
+    var hovered: String?
+}
+
+/// PROTOTYPE (demo mode only): the atoll as a desktop ornament. No frame, see-through around the water, sized by
+/// its agents. Rests behind other windows, comes to the front while an agent needs you or a card is open.
+/// Hover = info card, click a character = its panel, click the water = the list, drag = move, right-click = menu.
+@MainActor
+final class OrnamentController: NSObject {
+    let window: NSPanel
+    private let model: IslandModel
+    private let settings: AppSettings
+    private let state = OrnamentState()
+    private let surface = OrnamentSurface()
+    private let card: IslandPanel
+    private let hoverPanel: NSPanel
+    private let bubblePanel: NSPanel
+    private var target = OrnamentLayout(islands: [], feet: [:])
+    private var timer: Timer?
+    private var field: (islands: [OrnamentLayout.Island], size: CGSize, values: [Float])?
+    private var cardHeight: CGFloat = 200
+    private var keyMonitor: Any?
+    private var clickMonitors: [Any] = []
+    private var previousApp: NSRunningApplication?
+    private var hoverTask: DispatchWorkItem?
+    private var waiting: Set<String> = []
+    private var bubbleAgent: String?
+    private var bubbleTask: DispatchWorkItem?
+    private var closed = false
+    /// The bottom center where the user dragged it; nil = never moved.
+    private var placed: CGPoint?
+    private var occlusionObserver: NSObjectProtocol?
+
+    private static let restLevel = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
+
+    init(model: IslandModel, settings: AppSettings, client: HerdrClient) {
+        self.model = model
+        self.settings = settings
+        window = Self.panel(IslandPanel.self, title: "Atoll Ornament")
+        card = Self.panel(IslandPanel.self, title: "Atoll Card")
+        hoverPanel = Self.panel(NSPanel.self, title: "Atoll Hover")
+        bubblePanel = Self.panel(NSPanel.self, title: "Atoll Bubble")
+        super.init()
+        placed = settings.ornamentPosition
+        window.hasShadow = false
+        hoverPanel.ignoresMouseEvents = true
+
+        let host = NSHostingView(rootView: OrnamentView(state: state, model: model))
+        host.sizingOptions = []
+        host.autoresizingMask = [.width, .height]
+        surface.addSubview(host)
+        window.contentView = surface
+        surface.onMove = { [weak self] in self?.hover(at: $0) }
+        surface.onClick = { [weak self] in self?.click(at: $0) }
+        surface.onDragStart = { [weak self] in self?.hover(at: nil) }
+        surface.onDrag = { [weak self] in self?.drag(to: $0) }
+        surface.onDragEnd = { [weak self] in self?.savePosition() }
+        surface.onMenu = { [weak self] in self?.makeMenu() }
+
+        let cardHost = FirstMouseHostingView(rootView: OrnamentCard(model: model) { [weak self] height in
+            guard let self, height > 0, height != self.cardHeight else { return }
+            self.cardHeight = height
+            self.placeCard()
+        }.environment(settings).environment(\.herdrClient, client))
+        cardHost.sizingOptions = []
+        card.contentView = cardHost
+
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, !self.closed else { return }
+                let visible = self.window.occlusionState.contains(.visible)
+                if self.model.windowOnScreen != visible { self.model.windowOnScreen = visible }
+            }
+        }
+        // Each observes only what it names: the work itself reads and writes the scene, which changes every tick.
+        observe { model in
+            _ = (model.store.agents, model.spaceFilter, model.store.isLive, model.animating, settings.ornamentScale)
+        } then: { $0.agentsChanged() }
+        observe { model in
+            _ = (model.store.agents, model.isExpanded, settings.ornamentOnTop, settings.islandVisible)
+        } then: { $0.applyVisibility() }
+        observe { _ = $0.mode } then: { $0.applyCard() }
+        observe { _ in _ = settings.largePanel } then: { $0.placeCard() }
+    }
+
+    private func observe(_ read: @escaping @MainActor (IslandModel) -> Void, then act: @escaping @MainActor (OrnamentController) -> Void) {
+        act(self)
+        trackChanges { [weak self] in
+            guard let self, !self.closed else { return }
+            read(self.model)
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.closed else { return }
+                act(self)
+            }
+        }
+    }
+
+    private static func panel<P: NSPanel>(_ type: P.Type, title: String) -> P {
+        let panel = P(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.title = title
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.hidesOnDeactivate = false
+        panel.becomesKeyOnlyIfNeeded = false
+        panel.isReleasedWhenClosed = false
+        panel.animationBehavior = .none
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.level = .floating
+        return panel
+    }
+
+    func tearDown() {
+        closed = true
+        timer?.invalidate()
+        removeMonitors()
+        hoverTask?.cancel()
+        bubbleTask?.cancel()
+        if let occlusionObserver { NotificationCenter.default.removeObserver(occlusionObserver) }
+        for panel in [window, card, hoverPanel, bubblePanel] {
+            panel.orderOut(nil)
+            panel.contentView = nil
+        }
+        model.windowOnScreen = true
+    }
+
+    // MARK: Scene
+
+    private func agentsChanged() {
+        guard !closed else { return }
+        let (shown, folded) = SubAgents.fold(SpaceGrouping.islandAgents(model.store.agents, filter: model.spaceFilter))
+        state.agents = shown
+        state.subAgents = folded
+        state.scale = settings.ornamentScale
+        target = OrnamentLayout.compute(shown)
+        if state.layout.islands.isEmpty || !model.animating { state.layout = target }
+        announce(shown)
+        draw()
+        updateTimer()
+    }
+
+    private func updateTimer() {
+        guard !closed else { return }
+        let moving = state.layout != target
+        let interval: TimeInterval? = !model.animating || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            ? nil : moving ? 1.0 / 15 : 0.25
+        guard timer?.timeInterval != interval else { return }
+        timer?.invalidate()
+        timer = interval.map { interval in
+            Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.step(moving: interval < 0.1) }
+            }
+        }
+        if interval == nil, moving {
+            state.layout = target
+            draw()
+        }
+    }
+
+    private func step(moving: Bool) {
+        if moving { state.layout = state.layout.eased(to: target, by: 0.25) }
+        draw()
+        if state.layout == target, moving { updateTimer() }
+    }
+
+    private func draw() {
+        let a = state.layout.extent, b = target.extent
+        let size = CGSize(width: max(a.width, b.width) * 2, height: max(a.height, b.height))
+        let hour = SkyClock.shared.hour(at: Date())
+        let palette = SkyPalette.at(hour: hour)
+        let glows = state.agents.compactMap { agent -> OrnamentPainter.Glow? in
+            guard agent.state.needsAttention, let at = state.layout.feet[agent.address] else { return nil }
+            return .init(at: at, color: agent.state.isNeedsYou ? PixelPalette.waiting : PixelPalette.error)
+        }
+        let painter = OrnamentPainter(
+            layout: state.layout, size: size, water: Self.rgb(palette.water), waterDeep: Self.rgb(palette.waterDeep),
+            crest: Self.rgb(palette.crest), night: palette.stars, glows: glows, gray: !model.store.isLive,
+            // The same waves at either timer speed.
+            tick: Int(Date().timeIntervalSinceReferenceDate * 4)
+        )
+        if field?.islands != state.layout.islands || field?.size != size {
+            field = (state.layout.islands, size, painter.distances())
+        }
+        state.image = painter.image(field: field?.values ?? [])
+        let resized = state.size != size
+        state.size = size
+        if resized || window.frame.width != size.width * CGFloat(state.scale) { resize() }
+    }
+
+    private static func rgb(_ color: Color) -> OrnamentPainter.RGB {
+        let c = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        return (UInt8(c.redComponent * 255), UInt8(c.greenComponent * 255), UInt8(c.blueComponent * 255))
+    }
+
+    /// Grows and shrinks around the bottom center where the user put it, or in the corner of the main screen;
+    /// never far off the screen (its faded edge may hang over).
+    private func resize() {
+        let scale = CGFloat(state.scale)
+        let size = NSSize(width: state.size.width * scale, height: state.size.height * scale)
+        let home = placed.flatMap { at in NSScreen.screens.first { $0.frame.insetBy(dx: -1, dy: -1).contains(CGPoint(x: at.x, y: at.y + 20 * scale)) } }
+        let area = (home ?? NSScreen.screens.first ?? NSScreen.main!).visibleFrame
+        var origin = CGPoint(x: area.maxX - size.width - 24, y: area.minY + 24)
+        if home != nil, let placed {
+            let over = 16 * scale
+            origin.x = min(max(placed.x - size.width / 2, area.minX - over), area.maxX - size.width + over)
+            origin.y = min(max(placed.y, area.minY - over), area.maxY - size.height + over)
+        }
+        window.setFrame(NSRect(x: origin.x.rounded(), y: origin.y.rounded(), width: size.width, height: size.height), display: true)
+        placeCard()
+    }
+
+    // MARK: Showing
+
+    private func applyVisibility() {
+        guard !closed else { return }
+        let needed = model.store.agents.contains { $0.state.needsAttention }
+        let raised = settings.ornamentOnTop || needed || model.isExpanded
+        let level = raised ? NSWindow.Level.floating : Self.restLevel
+        if window.level != level { window.level = level }
+        if settings.islandVisible {
+            // Never key: raising it must not take the keyboard.
+            if !window.isVisible || raised { window.orderFrontRegardless() }
+        } else {
+            model.collapse()
+            window.orderOut(nil)
+            hover(at: nil)
+            hideBubble()
+        }
+    }
+
+    // MARK: Mouse
+
+    private func agent(at point: CGPoint) -> Agent? {
+        let scale = CGFloat(state.scale)
+        let p = CGPoint(x: point.x / scale - state.size.width / 2, y: point.y / scale - state.size.height)
+        return state.agents
+            .filter { agent in
+                guard let feet = state.layout.feet[agent.address] else { return false }
+                return abs(p.x - feet.x) <= 9 && p.y >= feet.y - 18 && p.y <= feet.y + 2
+            }
+            // The one in front wins.
+            .max { (state.layout.feet[$0.address]?.y ?? 0) < (state.layout.feet[$1.address]?.y ?? 0) }
+    }
+
+    /// The character's square on screen.
+    private func screenRect(_ address: String) -> NSRect? {
+        guard let feet = state.layout.feet[address] else { return nil }
+        let scale = CGFloat(state.scale)
+        return NSRect(x: window.frame.midX + (feet.x - 8) * scale, y: window.frame.minY - feet.y * scale, width: 16 * scale, height: 16 * scale)
+    }
+
+    private func click(at point: CGPoint) {
+        hover(at: nil)
+        hideBubble()
+        if let agent = agent(at: point) {
+            if model.mode == .panel(agent.address) { model.collapse() } else { model.openPanel(agent.address) }
+        } else {
+            model.toggleList()
+        }
+    }
+
+    private func hover(at point: CGPoint?) {
+        let agent = point.flatMap(agent(at:))
+        guard state.hovered != agent?.address else { return }
+        state.hovered = agent?.address
+        hoverTask?.cancel()
+        hoverPanel.orderOut(nil)
+        guard let agent, !model.isExpanded else { return }
+        if bubbleAgent == agent.address { hideBubble() }
+        let task = DispatchWorkItem { [weak self] in
+            guard let self, self.state.hovered == agent.address, let anchor = self.screenRect(agent.address) else { return }
+            let store = self.model.store
+            let host = NSHostingView(rootView: HoverCardView(agent: agent, store: store, now: Date()).environment(\.colorScheme, .dark))
+            self.hoverPanel.contentView = host
+            self.hoverPanel.setFrame(self.beside(anchor, size: host.fittingSize, above: true), display: true)
+            self.hoverPanel.orderFrontRegardless()
+        }
+        hoverTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: task)
+    }
+
+    /// Moves with the pointer; near a screen edge it catches.
+    private func drag(to origin: CGPoint) {
+        var frame = window.frame
+        frame.origin = origin
+        if let area = (window.screen ?? NSScreen.main)?.visibleFrame {
+            let catches: CGFloat = 18
+            if abs(frame.minX - area.minX) < catches { frame.origin.x = area.minX }
+            if abs(frame.maxX - area.maxX) < catches { frame.origin.x = area.maxX - frame.width }
+            if abs(frame.minY - area.minY) < catches { frame.origin.y = area.minY }
+            if abs(frame.maxY - area.maxY) < catches { frame.origin.y = area.maxY - frame.height }
+        }
+        window.setFrameOrigin(NSPoint(x: frame.minX.rounded(), y: frame.minY.rounded()))
+        placed = CGPoint(x: window.frame.midX, y: window.frame.minY)
+        hideBubble()
+        placeCard()
+    }
+
+    private func savePosition() {
+        settings.ornamentPosition = placed
+    }
+
+    // MARK: Menu
+
+    private func makeMenu() -> NSMenu {
+        let menu = NSMenu()
+        func add(_ title: String, _ action: Selector, on: Bool = false, tag: Int = 0, to menu: NSMenu) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.state = on ? .on : .off
+            item.tag = tag
+            menu.addItem(item)
+        }
+        add("Agent List", #selector(showList), to: menu)
+        add("Launch Agent…", #selector(showLaunch), to: menu)
+        add("Today", #selector(showToday), to: menu)
+        menu.addItem(.separator())
+        let sizes = NSMenu()
+        for (title, scale) in [("Small", 2), ("Medium", 3), ("Large", 4)] {
+            add(title, #selector(setScale(_:)), on: settings.ornamentScale == scale, tag: scale, to: sizes)
+        }
+        let size = NSMenuItem(title: "Size", action: nil, keyEquivalent: "")
+        size.submenu = sizes
+        menu.addItem(size)
+        add("Always on Top", #selector(toggleOnTop), on: settings.ornamentOnTop, to: menu)
+        menu.addItem(.separator())
+        add("Settings…", #selector(showSettings), to: menu)
+        return menu
+    }
+
+    @objc private func showList() { model.showList() }
+    @objc private func showLaunch() { model.openLaunch() }
+    @objc private func showToday() { model.openToday() }
+    @objc private func setScale(_ item: NSMenuItem) { settings.ornamentScale = item.tag }
+    @objc private func toggleOnTop() { settings.ornamentOnTop.toggle() }
+    @objc private func showSettings() { NotificationCenter.default.post(name: .atollShowSettings, object: nil) }
+
+    // MARK: Bubble
+
+    /// An agent that just started waiting or failed says so for a few seconds.
+    private func announce(_ agents: [Agent]) {
+        let now = Set(agents.filter { $0.state.needsAttention }.map(\.address))
+        defer { waiting = now }
+        if let shown = bubbleAgent, !now.contains(shown) { hideBubble() }
+        guard settings.speechBubbles, settings.islandVisible, !model.isExpanded,
+              let fresh = agents.first(where: { now.contains($0.address) && !waiting.contains($0.address) }) else { return }
+        bubbleAgent = fresh.address
+        bubbleTask?.cancel()
+        // After it has walked to the front.
+        let show = DispatchWorkItem { [weak self] in self?.showBubble(fresh.address) }
+        bubbleTask = show
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: show)
+    }
+
+    private func showBubble(_ address: String) {
+        guard bubbleAgent == address, !model.isExpanded, let agent = model.store.agent(address), let anchor = screenRect(address) else { return }
+        func view(_ tailX: CGFloat) -> SpeechBubbleView {
+            SpeechBubbleView(key: address, state: agent.state, detail: agent.displayName, tailX: tailX, animate: settings.animationsEnabled) { [weak self] in
+                self?.hideBubble()
+                self?.model.openPanel(address)
+            }
+        }
+        let size = NSHostingView(rootView: view(0)).fittingSize
+        let area = window.screen?.visibleFrame ?? window.frame
+        let x = min(max(anchor.midX - size.width / 2, area.minX + 8), area.maxX - size.width - 8).rounded()
+        bubblePanel.contentView = FirstMouseHostingView(rootView: view(anchor.midX - x))
+        bubblePanel.setFrame(NSRect(x: x, y: max(anchor.minY - size.height - 4, area.minY), width: size.width, height: size.height), display: true)
+        bubblePanel.orderFrontRegardless()
+        let hide = DispatchWorkItem { [weak self] in self?.hideBubble() }
+        bubbleTask = hide
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6, execute: hide)
+    }
+
+    private func hideBubble() {
+        bubbleTask?.cancel()
+        bubbleAgent = nil
+        bubblePanel.orderOut(nil)
+    }
+
+    // MARK: Card
+
+    private func applyCard() {
+        guard !closed else { return }
+        let mode = model.mode
+        if mode == .collapsed {
+            let wasKey = card.isKeyWindow
+            card.acceptsKey = false
+            card.orderOut(nil)
+            removeMonitors()
+            // We never activated: hand the keyboard back to the app that had it.
+            if wasKey { previousApp?.activate() }
+        } else {
+            hover(at: nil)
+            hideBubble()
+            placeCard()
+            card.acceptsKey = true
+            if !card.isKeyWindow {
+                previousApp = NSWorkspace.shared.frontmostApplication
+                card.makeKeyAndOrderFront(nil)
+            }
+            installMonitors()
+        }
+    }
+
+    private func placeCard() {
+        guard model.isExpanded else { return }
+        // Beside the whole atoll (its faded edge may be covered), level with the character it's about.
+        var anchor = window.frame.insetBy(dx: 12 * CGFloat(state.scale), dy: 0)
+        if case .panel(let address) = model.mode, let rect = screenRect(address) {
+            anchor = NSRect(x: anchor.minX, y: rect.minY, width: anchor.width, height: rect.height)
+        }
+        let screenWidth = window.screen?.visibleFrame.width ?? 1200
+        let frame = beside(anchor, size: CGSize(width: min(OrnamentCard.width(model), screenWidth - 16), height: cardHeight), above: false)
+        if card.frame != frame { card.setFrame(frame, display: true) }
+    }
+
+    /// Above the anchor, or beside it on whichever side has room; always on the ornament's screen.
+    private func beside(_ anchor: NSRect, size: CGSize, above: Bool) -> NSRect {
+        let area = (window.screen ?? NSScreen.main)?.visibleFrame.insetBy(dx: 8, dy: 8) ?? anchor
+        let gap: CGFloat = 10
+        var origin: CGPoint
+        if above {
+            origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.maxY + gap)
+            if origin.y + size.height > area.maxY { origin.y = anchor.minY - gap - size.height }
+        } else {
+            let right = anchor.maxX + gap, left = anchor.minX - gap - size.width
+            let fitsRight = right + size.width <= area.maxX
+            origin = CGPoint(x: fitsRight || left < area.minX ? right : left, y: anchor.midY - size.height / 2)
+        }
+        origin.x = min(max(origin.x, area.minX), max(area.maxX - size.width, area.minX))
+        origin.y = min(max(origin.y, area.minY), max(area.maxY - size.height, area.minY))
+        return NSRect(x: origin.x.rounded(), y: origin.y.rounded(), width: size.width.rounded(.up), height: size.height.rounded(.up))
+    }
+
+    private func installMonitors() {
+        if keyMonitor == nil {
+            keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                nonisolated(unsafe) let unsafeEvent = event
+                let handled = MainActor.assumeIsolated {
+                    guard let self else { return false }
+                    return KeyCommands(model: self.model, settings: self.settings).handle(unsafeEvent, in: self.card)
+                }
+                return handled ? nil : event
+            }
+        }
+        guard clickMonitors.isEmpty else { return }
+        let mask: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        if let global = NSEvent.addGlobalMonitorForEvents(matching: mask, handler: { [weak self] _ in
+            MainActor.assumeIsolated { self?.clickedOutside() }
+        }) { clickMonitors.append(global) }
+        if let local = NSEvent.addLocalMonitorForEvents(matching: mask, handler: { [weak self] event in
+            nonisolated(unsafe) let unsafeEvent = event
+            MainActor.assumeIsolated {
+                // The ornament handles its own clicks.
+                guard let self, unsafeEvent.window !== self.card, unsafeEvent.window !== self.window else { return }
+                self.clickedOutside()
+            }
+            return event
+        }) { clickMonitors.append(local) }
+    }
+
+    private func clickedOutside() {
+        guard NSApp.modalWindow == nil, model.isExpanded, !model.pinned else { return }
+        model.collapse()
+    }
+
+    private func removeMonitors() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        clickMonitors.forEach(NSEvent.removeMonitor)
+        clickMonitors.removeAll()
+    }
+}
+
+/// Takes every mouse event for the ornament, telling clicks from drags. (Fully transparent pixels never get here:
+/// the window server passes those clicks to whatever is behind.)
+final class OrnamentSurface: NSView {
+    var onMove: ((CGPoint?) -> Void)?
+    var onClick: ((CGPoint) -> Void)?
+    var onDragStart: (() -> Void)?
+    var onDrag: ((CGPoint) -> Void)?
+    var onDragEnd: (() -> Void)?
+    var onMenu: (() -> NSMenu?)?
+    /// Pointer (screen) and window origin when the button went down.
+    private var pressed: (mouse: CGPoint, origin: CGPoint)?
+    private var dragging = false
+
+    override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { super.hitTest(point) == nil ? nil : self }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect], owner: self))
+    }
+
+    override func mouseMoved(with event: NSEvent) { onMove?(convert(event.locationInWindow, from: nil)) }
+    override func mouseExited(with event: NSEvent) { onMove?(nil) }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = (NSEvent.mouseLocation, window?.frame.origin ?? .zero)
+        dragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let pressed else { return }
+        let now = NSEvent.mouseLocation
+        let dx = now.x - pressed.mouse.x, dy = now.y - pressed.mouse.y
+        if !dragging {
+            guard hypot(dx, dy) > 4 else { return }
+            dragging = true
+            onDragStart?()
+        }
+        onDrag?(CGPoint(x: pressed.origin.x + dx, y: pressed.origin.y + dy))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if dragging { onDragEnd?() } else if pressed != nil { onClick?(convert(event.locationInWindow, from: nil)) }
+        pressed = nil
+        dragging = false
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? { onMenu?() }
+}
+
+/// The scene with its characters standing on it.
+struct OrnamentView: View {
+    let state: OrnamentState
+    let model: IslandModel
+
+    var body: some View {
+        let scale = CGFloat(state.scale)
+        ZStack(alignment: .topLeading) {
+            if let image = state.image {
+                Image(decorative: image, scale: 1)
+                    .interpolation(.none)
+                    .resizable()
+                    .frame(width: state.size.width * scale, height: state.size.height * scale)
+            }
+            ForEach(state.agents) { agent in
+                if let feet = state.layout.feet[agent.address] {
+                    AgentSprite(agent: agent, store: model.store, scale: state.scale)
+                        .overlay(alignment: .topTrailing) {
+                            SubAgentCountBadge(agents: state.subAgents[agent.address] ?? [])
+                                .offset(x: 3, y: -1)
+                        }
+                        .brightness(state.hovered == agent.address ? 0.12 : 0)
+                        .offset(x: (feet.x + state.size.width / 2 - 8).rounded() * scale,
+                                y: (feet.y + state.size.height - 15).rounded() * scale - (state.hovered == agent.address ? scale : 0))
+                        .zIndex(1000 + feet.y) // feet.y is negative; the water is at 0
+                        .transition(.opacity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .environment(\.islandAnimating, model.animating)
+    }
+}
+
+/// The pane opened from the ornament: the island's panel, list, launch form or Today on a card of its own.
+struct OrnamentCard: View {
+    let model: IslandModel
+    let onHeight: (CGFloat) -> Void
+
+    static func width(_ model: IslandModel) -> CGFloat {
+        if case .panel = model.mode, model.settings.largePanel { return IslandModel.largePanelWidth }
+        return IslandModel.expandedWidth
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 16)
+        let palette = SkyPalette.at(hour: SkyClock.shared.hour(at: Date()))
+        content
+            .frame(maxWidth: .infinity)
+            .fixedSize(horizontal: false, vertical: true)
+            .background(
+                LinearGradient(colors: [palette.seaTop, palette.seaBottom], startPoint: .top, endPoint: .bottom)
+            )
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(Color.white.opacity(0.14)))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { onHeight($0) }
+            .frame(maxHeight: .infinity, alignment: .top)
+            .environment(\.colorScheme, .dark)
+            .environment(\.islandAnimating, model.animating)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.mode {
+        case .collapsed:
+            EmptyView()
+        case .list:
+            AgentListView(model: model)
+        case .panel(let address):
+            if let agent = model.store.agent(address) {
+                AgentPanelView(model: model, agent: agent).id(address)
+            } else {
+                AgentListView(model: model)
+            }
+        case .launch:
+            LaunchFormView(model: model)
+        case .today:
+            TodayView(model: model)
+        }
+    }
+}

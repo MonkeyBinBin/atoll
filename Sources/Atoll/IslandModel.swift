@@ -279,14 +279,17 @@ final class IslandModel {
     /// still frame, so idle ticks stop costing CPU.
     var animating: Bool {
         settings.animationsEnabled && settings.islandVisible && !screenAway
-            && (windowed ? windowOnScreen : !hiddenByFullScreen)
+            && (onIsland ? !hiddenByFullScreen : windowOnScreen)
     }
 
-    /// Window style: some of the window can be seen (not minimized, hidden or fully covered).
+    /// Window and ornament style: some of it can be seen (not minimized, hidden or fully covered).
     var windowOnScreen = true
 
     /// The panes are in the desktop window instead of the island.
     var windowed: Bool { settings.displayStyle == .window }
+
+    /// The island itself is showing. (The ornament's panes open and collapse like the island's, on a card.)
+    var onIsland: Bool { settings.displayStyle == .island }
 
     /// `settings.displayStyle` just changed: start over from the new style's resting state.
     func displayStyleChanged() {

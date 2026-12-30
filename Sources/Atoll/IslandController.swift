@@ -99,7 +99,7 @@ final class IslandController {
 
     /// The once-a-second pointer check runs only while the island is set to follow the mouse.
     private func updateFollowMouseTimer() {
-        let follow = settings.displayID == AppSettings.followMouseDisplay && !model.windowed
+        let follow = settings.displayID == AppSettings.followMouseDisplay && model.onIsland
         guard follow != (followMouseTimer != nil) else { return }
         if follow {
             followMouseTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
@@ -165,8 +165,8 @@ final class IslandController {
     }
 
     private func applyVisibility() {
-        if model.windowed {
-            // The window shows the panes: let go of the keyboard and the outside clicks. Closing it ends the panel.
+        if !model.onIsland {
+            // Another window shows the panes: let go of the keyboard and the outside clicks. Closing it ends the panel.
             if !settings.islandVisible { model.collapse() }
             removeKeyMonitor()
             removeOutsideClickMonitors()
@@ -184,7 +184,7 @@ final class IslandController {
     }
 
     private func updateFrame() {
-        guard !model.windowed, let geometry = model.geometry else { return }
+        guard model.onIsland, let geometry = model.geometry else { return }
         let layout = model.layout
         let expanded = model.isExpanded ? (width: model.expandedWidth(layout), contentHeight: model.expandedContentHeight) : nil
         let frame = geometry.islandFrame(layout: layout, expanded: expanded)
@@ -215,7 +215,7 @@ final class IslandController {
     // MARK: Keys
 
     private func modeChanged(_ mode: IslandModel.Mode) {
-        guard !model.windowed else { return }
+        guard model.onIsland else { return }
         if mode == .collapsed {
             removeKeyMonitor()
             removeOutsideClickMonitors()

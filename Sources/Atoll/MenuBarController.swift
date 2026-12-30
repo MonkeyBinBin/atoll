@@ -62,8 +62,9 @@ final class MenuBarController: NSObject, NSMenuDelegate {
 
     private func updateTitles() {
         let windowed = settings.displayStyle == .window
+        let place = settings.displayStyle == .ornament ? "Atoll" : "Island"
         // The window may be open but behind others: always offer to bring it up (its close button hides it).
-        toggleItem.title = windowed ? "Show Window" : settings.islandVisible ? "Hide Island" : "Show Island"
+        toggleItem.title = windowed ? "Show Window" : settings.islandVisible ? "Hide \(place)" : "Show \(place)"
         styleItem.title = windowed ? "Switch to Island" : "Switch to Window"
     }
 

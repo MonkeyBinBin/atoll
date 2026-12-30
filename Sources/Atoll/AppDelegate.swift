@@ -14,6 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var island: IslandController!
     /// Only in window style.
     private var mainWindow: MainWindowController?
+    /// Only in ornament style (prototype).
+    private var ornament: OrnamentController?
     private var menuBar: MenuBarController!
     private var notifier: Notifier!
     private var settingsWindow: NSWindow?
@@ -152,7 +154,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // After the Settings picker or menu that changed it is done with its event.
             DispatchQueue.main.async { [weak self] in self?.applyDisplayStyle() }
         }
-        if model.windowed { applyDisplayStyle() }
+        // The ornament is a demo-mode prototype.
+        if settings.displayStyle == .ornament, !demo { settings.displayStyle = .island }
+        if !model.onIsland { applyDisplayStyle() }
         store.start()
     }
 
@@ -171,21 +175,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Window style is a regular app (Dock icon, menus, a window); island style a menu bar accessory without them.
     private func applyDisplayStyle() {
-        guard model.windowed != (mainWindow != nil) else { return }
+        let style = settings.displayStyle
+        guard (style == .window) != (mainWindow != nil) || (style == .ornament) != (ornament != nil) else { return }
         let settingsOpen = settingsWindow?.isVisible == true
-        if model.windowed {
+        if mainWindow != nil, style != .window {
+            mainWindow?.tearDown()
+            mainWindow = nil
+            NSApp.mainMenu = nil
+            NSApp.setActivationPolicy(.accessory)
+        }
+        if ornament != nil, style != .ornament {
+            ornament?.tearDown()
+            ornament = nil
+        }
+        switch style {
+        case .window:
             NSApp.mainMenu = MainMenu.make(settingsTarget: self, settingsAction: #selector(showSettings))
             NSApp.setActivationPolicy(.regular)
             let controller = MainWindowController(model: model, settings: settings, client: client)
             mainWindow = controller
             island.debugHook?.panel = controller.window
             surface()
-        } else {
-            mainWindow?.tearDown()
-            mainWindow = nil
+        case .ornament:
+            let controller = OrnamentController(model: model, settings: settings, client: client)
+            ornament = controller
+            island.debugHook?.panel = controller.window
+        case .island:
             island.restoreDebugTarget()
-            NSApp.mainMenu = nil
-            NSApp.setActivationPolicy(.accessory)
         }
         // Changing the policy can drop the app's windows behind others: keep Settings, where it was changed, in front.
         if settingsOpen {

@@ -6,8 +6,8 @@ struct IslandView: View {
     @Environment(AppSettings.self) private var settings
 
     var body: some View {
-        // In window style the panes live there: a second copy here would act on the same requests.
-        if !model.windowed { island }
+        // In the other styles the panes live there: a second copy here would act on the same requests.
+        if model.onIsland { island }
     }
 
     private var island: some View {

@@ -57,10 +57,13 @@ struct SettingsView: View {
                 Picker("Show Atoll as", selection: $settings.displayStyle) {
                     Text("Island").tag(DisplayStyle.island)
                     Text("Window").tag(DisplayStyle.window)
+                    if DemoMode.isOn { Text("Floating atoll").tag(DisplayStyle.ornament) }
                 }
                 .pickerStyle(.segmented)
                 Text(windowed
                      ? "A regular window with a Dock icon. Closing it leaves Atoll running in the menu bar."
+                     : settings.displayStyle == .ornament
+                     ? "Prototype: an atoll floating on the desktop. Drag to move, right-click for its size."
                      : "The dynamic island at the top of the screen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
