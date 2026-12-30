@@ -157,7 +157,7 @@ struct ShipLog: View {
     private func header(_ all: [TimelineEntry]) -> some View {
         HStack(spacing: 8) {
             Text("Ship's log").font(.system(size: 15, weight: .heavy, design: .monospaced))
-            Text(Date(), format: .dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US"))).opacity(0.65)
+            Text(Date().formatted(.dateTime.month(.abbreviated).day().locale(Locale(identifier: "en_US")))).opacity(0.65)
             Spacer(minLength: 4)
             let names = all.reduce(into: [(address: String, name: String)]()) { list, entry in
                 if !list.contains(where: { $0.address == entry.address }) { list.append((entry.address, entry.displayName)) }
